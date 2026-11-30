@@ -22,15 +22,16 @@
 | A4/A5 项目资料 | 项目 CRUD、资料上传、异步解析与状态跟踪、原件下载 | `backend/.../module/project`、前端「项目管理」「资料与解析」 |
 | B1 定额三级核查 | 一级精确匹配 → 二级特征语义召回（关键词 + 名称相似度，取前三）→ 三级换算系数校验 | `backend/.../module/check/QuotaMatchService` |
 | B2 取费核查 | 取费基数（人工费/直接费）、费率与工程类别匹配、应计金额与送审核算偏差 | `backend/.../module/check/FeeCheckService` |
-| D1 疑点清单 | 三级分级（高/中/低）、类型分类（定额/取费/工程量合价）、Excel 导出 | `backend/.../module/issue` |
+| D1 疑点清单 | 三级分级（高/中/低）、类型分类（定额/取费/工程量合价/重复计费/图纸核对）、风险点分类（偏差/错套/漏套/重复计费/取费规则/图纸不符/数据异常）、Excel 导出 | `backend/.../module/issue` |
 | D2 回溯定位 | 疑点 → 清单行号，前端跨页定位并高亮 | `IssueService.locate`、`BoqPanel` |
-| D3 疑点复核 | 分级/类型/状态筛选、逐条与批量确认/驳回、复核意见 | `backend/.../module/issue`、前端「疑点复核」 |
+| D3 疑点复核 | 分级/风险点/类型/状态筛选、逐条与批量确认/驳回、复核意见 | `backend/.../module/issue`、前端「疑点复核」 |
 | C3/D4/D5 报告 | 模板装配 + AI 成文（不可用降级模板文案）、内容编辑、版本管理、项目经理确认、Word 导出 | `backend/.../module/report` |
 | F1 流程引擎 | DRAFT→IMPORTED→CHECKING→CHECKED→REPORTED→ARCHIVED 状态校验 | `Dict` + `ProjectService.transit` |
 | G2 异步调度 | 核查/解析任务独立线程池 + `async_task` 进度与结果摘要 | `common/config/AsyncConfig`、`CheckRunner` |
 | G3 安全基线 | 登录令牌（HMAC）、RBAC（造价人员/项目经理）、写操作审计日志 | `common/security`、`module/system` |
+| G4 意见反馈 | 问题上报（类型/标题/描述/联系方式）、截图上传（≤5MB，png/jpg/gif/webp）、我的/全部反馈列表、项目经理回复与状态流转 | `backend/.../module/feedback`、前端「意见反馈」 |
 
-**本期不做（顺延二期）**：B3 图纸-清单自动核对、B4 重复计费识别、C2 归因全量、D2 图元坐标回溯、E 模块。
+**本期不做（顺延二期）**：C2 归因全量、D2 图元坐标回溯、E 模块。
 
 ## 环境要求（本地开发）
 
@@ -101,8 +102,9 @@ DB_URL='jdbc:mysql://localhost:3306/cost_preaudit?...' DB_USERNAME=root DB_PASSW
 ### 指标口径（一期验收对齐）
 
 - **清单可解析率** = 成功解析行 / 清单候选数据行，展示在资料列表与解析提示中（目标 ≥ 95%）。
-- **定额前三命中率** = 精确匹配行 + 语义召回达阈值行 / 清单行，展示在项目概览与工作台（目标 ≥ 85%）。
+- **定额自动匹配率** = （精确匹配行 + 语义召回达阈值行）/ 应套定额行，展示在项目概览与工作台（目标 ≥ 85%）。分母只含应套定额的行，取费行、其他费行、甲供材料/设备行不参与；工作台按行加权汇总，同一项目只取最新一次核查。清单自带定额编号的行按已套用计入精确匹配，其套用是否恰当需人工复核。
 - **疑点分级**：高=确定性偏差（定额未匹配、工程量/合价异常、取费偏差>15%）；中=疑似需复核（语义召回、单位换算、取费偏差>5%）；低=提示性。
+- **疑点风险点**（与级别、类型并列的第三维，按 `ruleCode` 归档）：偏差=数量/单价/合价/取费金额/图纸数量偏差；错套=语义召回待确认、计量单位换算；漏套=有价行未匹配定额；重复计费=表七同段重复（起止反转/名称高度相似，只提示不核减）；取费规则=无规则/无价格/混合计价/无结算价；图纸不符=图纸无对应材料；数据异常=工程量为空或非正。疑点清单与导出按该维度筛选。
 
 ## AI/解析服务说明
 
@@ -123,6 +125,7 @@ DB_URL='jdbc:mysql://localhost:3306/cost_preaudit?...' DB_USERNAME=root DB_PASSW
 - `/issues`、`/issues/{id}/review`、`/issues/{id}/locate`、`/issues/export`
 - `/projects/{id}/report`、`/reports/{id}`、`/reports/{id}/confirm`、`/reports/{id}/export`
 - `/dashboard/stats`
+- `/feedback`、`/feedback/{id}/reply`、`/feedback/attachment`（上传与读取截图）
 
 ## 开发日报（钉钉表单）
 

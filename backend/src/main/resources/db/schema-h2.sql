@@ -309,3 +309,26 @@ CREATE TABLE IF NOT EXISTS manual_conclusion (
 );
 CREATE INDEX IF NOT EXISTS idx_mc_project_status ON manual_conclusion (project_id, status);
 CREATE INDEX IF NOT EXISTS idx_mc_project_type ON manual_conclusion (project_id, type);
+
+-- 意见反馈：用户上报问题并附截图，项目经理可回复处理
+CREATE TABLE IF NOT EXISTS sys_feedback (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT,
+  username VARCHAR(64),
+  real_name VARCHAR(64),
+  feedback_type VARCHAR(32) NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  content VARCHAR(2000) NOT NULL,
+  contact VARCHAR(100),
+  page_url VARCHAR(255),
+  attachments VARCHAR(1000),
+  status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+  reply VARCHAR(1000),
+  reply_by VARCHAR(64),
+  reply_time DATETIME,
+  deleted TINYINT NOT NULL DEFAULT 0,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_user ON sys_feedback (user_id);
+CREATE INDEX IF NOT EXISTS idx_feedback_status ON sys_feedback (status);

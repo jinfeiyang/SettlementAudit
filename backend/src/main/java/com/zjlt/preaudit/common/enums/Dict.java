@@ -91,6 +91,79 @@ public final class Dict {
             ISSUE_DRAWING, "图纸核对",
             ISSUE_OTHER, "其他");
 
+    // 疑点风险点：按业务性质归并，疑点清单按此维度筛选与统计
+    /** 数量/单价/合价/取费金额/图纸数量偏差 */
+    public static final String RISK_DEVIATION = "DEVIATION";
+    /** 定额套错：语义召回待确认、计量单位换算 */
+    public static final String RISK_WRONG_QUOTA = "WRONG_QUOTA";
+    /** 漏套定额：有价行未能匹配到定额子目 */
+    public static final String RISK_MISSING_QUOTA = "MISSING_QUOTA";
+    /** 重复计费：表七同段重复、同名或起止反转 */
+    public static final String RISK_DUPLICATE = "DUPLICATE";
+    /** 取费规则问题：无规则、无价格、混合计价、无结算价 */
+    public static final String RISK_FEE_RULE = "FEE_RULE";
+    /** 图纸不符：图纸无对应材料 */
+    public static final String RISK_DRAWING = "DRAWING";
+    /** 数据异常：工程量为空或非正 */
+    public static final String RISK_DATA = "DATA_INVALID";
+    public static final String RISK_OTHER = "OTHER";
+
+    private static final Map<String, String> RISK_TYPE = Map.of(
+            RISK_DEVIATION, "偏差",
+            RISK_WRONG_QUOTA, "错套",
+            RISK_MISSING_QUOTA, "漏套",
+            RISK_DUPLICATE, "重复计费",
+            RISK_FEE_RULE, "取费规则",
+            RISK_DRAWING, "图纸不符",
+            RISK_DATA, "数据异常",
+            RISK_OTHER, "其他");
+
+    /** ruleCode → 风险点；未登记的编码按 issueType 兜底 */
+    private static final Map<String, String> RULE_RISK = Map.ofEntries(
+            Map.entry("B0-QTY", RISK_DATA),
+            Map.entry("B0-PRICE", RISK_DEVIATION),
+            Map.entry("B0-AMOUNT", RISK_DEVIATION),
+            Map.entry("B1-MISS", RISK_MISSING_QUOTA),
+            Map.entry("B1-SEMANTIC", RISK_WRONG_QUOTA),
+            Map.entry("B1-CONVERT", RISK_WRONG_QUOTA),
+            Map.entry("B2-FEE-DEVIATION", RISK_DEVIATION),
+            Map.entry("B2-NO-RULE", RISK_FEE_RULE),
+            Map.entry("B2-NO-PRICE", RISK_FEE_RULE),
+            Map.entry("B2-MIXED-PRICING", RISK_FEE_RULE),
+            Map.entry("B2-NO-SETTLE", RISK_FEE_RULE),
+            Map.entry("C1-NO-DRAWING", RISK_DRAWING),
+            Map.entry("C1-QTY-LESS", RISK_DEVIATION),
+            Map.entry("C1-QTY-MORE", RISK_DEVIATION),
+            Map.entry("DUP-SEGMENT", RISK_DUPLICATE));
+
+    /** issueType → 风险点兜底，用于 ruleCode 缺失或未登记的历史疑点 */
+    private static final Map<String, String> ISSUE_TYPE_RISK = Map.of(
+            ISSUE_QUOTA, RISK_WRONG_QUOTA,
+            ISSUE_FEE, RISK_FEE_RULE,
+            ISSUE_QTY, RISK_DEVIATION,
+            ISSUE_DUP, RISK_DUPLICATE,
+            ISSUE_DRAWING, RISK_DRAWING);
+
+    // 意见反馈
+    public static final String FEEDBACK_BUG = "BUG";
+    public static final String FEEDBACK_DATA = "DATA";
+    public static final String FEEDBACK_SUGGESTION = "SUGGESTION";
+    public static final String FEEDBACK_OTHER = "OTHER";
+    public static final String FEEDBACK_PENDING = "PENDING";
+    public static final String FEEDBACK_PROCESSING = "PROCESSING";
+    public static final String FEEDBACK_DONE = "DONE";
+
+    private static final Map<String, String> FEEDBACK_TYPE = Map.of(
+            FEEDBACK_BUG, "功能异常",
+            FEEDBACK_DATA, "数据错误",
+            FEEDBACK_SUGGESTION, "体验建议",
+            FEEDBACK_OTHER, "其他");
+
+    private static final Map<String, String> FEEDBACK_STATUS = Map.of(
+            FEEDBACK_PENDING, "待处理",
+            FEEDBACK_PROCESSING, "处理中",
+            FEEDBACK_DONE, "已解决");
+
     private static final Map<Integer, String> ISSUE_LEVEL = Map.of(
             LEVEL_HIGH, "高",
             LEVEL_MEDIUM, "中",
@@ -151,6 +224,44 @@ public final class Dict {
         return label(ISSUE_TYPE, code);
     }
 
+    /** 疑点风险点：优先按 ruleCode 精确归类，规则未登记时按 issueType 兜底 */
+    public static String riskType(String ruleCode, String issueType) {
+        if (ruleCode != null && RULE_RISK.containsKey(ruleCode)) {
+            return RULE_RISK.get(ruleCode);
+        }
+        if (issueType != null && ISSUE_TYPE_RISK.containsKey(issueType)) {
+            return ISSUE_TYPE_RISK.get(issueType);
+        }
+        return RISK_OTHER;
+    }
+
+    public static String riskTypeName(String riskType) {
+        return label(RISK_TYPE, riskType);
+    }
+
+    /** 风险点对应的 ruleCode 集合，供疑点查询按风险点过滤 */
+    public static List<String> riskRuleCodes(String riskType) {
+        if (riskType == null) {
+            return List.of();
+        }
+        return RULE_RISK.entrySet().stream()
+                .filter(e -> riskType.equals(e.getValue()))
+                .map(Map.Entry::getKey)
+                .toList();
+    }
+
+    /** 风险点对应的兜底 issueType，用于 ruleCode 为空的历史疑点 */
+    public static String riskFallbackIssueType(String riskType) {
+        if (riskType == null) {
+            return null;
+        }
+        return ISSUE_TYPE_RISK.entrySet().stream()
+                .filter(e -> riskType.equals(e.getValue()))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElse(null);
+    }
+
     public static String level(Integer level) {
         return level == null ? "" : ISSUE_LEVEL.getOrDefault(level, String.valueOf(level));
     }
@@ -161,6 +272,14 @@ public final class Dict {
 
     public static String engType(String code) {
         return label(ENG_TYPE, code);
+    }
+
+    public static String feedbackType(String code) {
+        return label(FEEDBACK_TYPE, code);
+    }
+
+    public static String feedbackStatus(String code) {
+        return label(FEEDBACK_STATUS, code);
     }
 
     public static String boqItemType(String code) {

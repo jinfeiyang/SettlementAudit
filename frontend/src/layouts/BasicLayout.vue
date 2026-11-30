@@ -57,6 +57,7 @@ import { useAppStore } from '@/stores/app'
 import { settingsApi } from '@/api'
 import {
   ArrowDown,
+  ChatDotSquare,
   Collection,
   Document,
   Folder,
@@ -73,6 +74,7 @@ const iconMap: Record<string, any> = {
   Document,
   Collection,
   User,
+  ChatDotSquare,
   Menu: IconMenu,
 }
 

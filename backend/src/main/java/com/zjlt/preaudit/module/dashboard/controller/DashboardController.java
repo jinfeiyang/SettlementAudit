@@ -22,9 +22,11 @@ import org.springframework.web.bind.annotation.RestController;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Tag(name = "工作台指标")
 @RestController
@@ -74,15 +76,46 @@ public class DashboardController {
                 .eq(AsyncTask::getStatus, Dict.TASK_SUCCESS)
                 .orderByDesc(AsyncTask::getId)
                 .last("LIMIT 50"));
+        // 定额自动匹配率按「应套定额行」加权汇总；同一项目只取最新一次核查，
+        // 避免重跑把单个项目权重放大、也避免小清单项目与大项目等权
         BigDecimal hitSum = BigDecimal.ZERO;
         int hitCount = 0;
+        long quotaSum = 0;
+        long hitRowSum = 0;
+        long exactRowSum = 0;
+        Set<Long> seenProjects = new HashSet<>();
         for (AsyncTask task : tasks) {
+            if (task.getProjectId() != null && !seenProjects.add(task.getProjectId())) {
+                continue;
+            }
             Map<String, Object> result = JsonUtil.toMap(task.getResultJson());
+            Long quotaRows = longOf(result.get("quotaRows"));
+            Long hitTop3 = longOf(result.get("hitTop3"));
+            Long matchedExact = longOf(result.get("matchedExact"));
+            if (quotaRows != null && quotaRows > 0 && hitTop3 != null) {
+                quotaSum += quotaRows;
+                hitRowSum += hitTop3;
+                exactRowSum += matchedExact == null ? 0 : matchedExact;
+                continue;
+            }
+            // 历史任务没有分子分母，退回百分比均值，保证旧数据仍能出数
             Object hitRate = result.get("hitRate");
             if (hitRate != null) {
                 hitSum = hitSum.add(new BigDecimal(hitRate.toString()));
                 hitCount++;
             }
+        }
+        BigDecimal avgHitRate;
+        BigDecimal avgExactRate = null;
+        BigDecimal avgSemanticRate = null;
+        BigDecimal avgUnmatchedRate = null;
+        if (quotaSum > 0) {
+            avgHitRate = rate(hitRowSum, quotaSum);
+            avgExactRate = rate(exactRowSum, quotaSum);
+            avgSemanticRate = rate(hitRowSum - exactRowSum, quotaSum);
+            avgUnmatchedRate = rate(quotaSum - hitRowSum, quotaSum);
+        } else {
+            avgHitRate = average(hitSum, hitCount);
         }
         // 清单可解析率直接取清单文件的解析结果均值（图纸解析不计入）
         List<ProjectFile> boqFiles = projectFileMapper.selectList(Wrappers.<ProjectFile>lambdaQuery()
@@ -121,7 +154,10 @@ public class DashboardController {
         data.put("issueMedium", medium);
         data.put("issueLow", low);
         data.put("issuePending", pending);
-        data.put("avgHitRate", average(hitSum, hitCount));
+        data.put("avgHitRate", avgHitRate);
+        data.put("avgExactRate", avgExactRate);
+        data.put("avgSemanticRate", avgSemanticRate);
+        data.put("avgUnmatchedRate", avgUnmatchedRate);
         data.put("avgParseRate", average(parseSum, parseCount));
         data.put("issueTypeDist", typeDist);
         data.put("recentProjects", recent);
@@ -130,6 +166,22 @@ public class DashboardController {
 
     private BigDecimal average(BigDecimal sum, int count) {
         return count == 0 ? null : sum.divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP);
+    }
+
+    /** 行占比（%），分母为 0 时返回 null 表示无有效样本 */
+    private BigDecimal rate(long part, long total) {
+        return total <= 0 ? null : BigDecimal.valueOf(part * 100.0 / total).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private Long longOf(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return new BigDecimal(value.toString()).longValue();
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private long count(Long value) {

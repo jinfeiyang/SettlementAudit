@@ -6,6 +6,9 @@
         <el-option label="中" :value="2" />
         <el-option label="低" :value="1" />
       </el-select>
+      <el-select v-model="query.riskType" placeholder="全部风险点" clearable style="width: 140px">
+        <el-option v-for="(label, value) in riskOptions" :key="value" :label="label" :value="value" />
+      </el-select>
       <el-select v-model="query.issueType" placeholder="全部类型" clearable style="width: 140px">
         <el-option v-for="(label, value) in typeOptions" :key="value" :label="label" :value="value" />
       </el-select>
@@ -38,21 +41,26 @@
       @selection-change="(val: any[]) => (selection = val)"
     >
       <el-table-column type="selection" width="44" />
-      <el-table-column label="级别" width="80">
+      <el-table-column label="级别" width="72">
         <template #default="{ row }">
           <el-tag :type="levelTag(row.level)" size="small" effect="dark">{{ row.levelName }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="issueTypeName" label="类型" width="110" />
-      <el-table-column prop="title" label="疑点标题" min-width="300" class-name="wrap-cell" />
-      <el-table-column label="清单行号" width="100" align="center">
+      <el-table-column label="风险点" width="92">
+        <template #default="{ row }">
+          <el-tag :type="riskTag(row.riskType)" size="small" effect="plain">{{ row.riskTypeName || '-' }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="issueTypeName" label="类型" width="96" />
+      <el-table-column prop="title" label="疑点标题" min-width="240" class-name="wrap-cell" />
+      <el-table-column label="清单行号" width="88" align="center">
         <template #default="{ row }">
           <el-button v-if="row.rowNo" link type="primary" @click="locate(row)">{{ row.rowNo }}</el-button>
           <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column prop="itemName" label="关联清单项" min-width="280" class-name="wrap-cell" />
-      <el-table-column label="复核状态" width="110">
+      <el-table-column prop="itemName" label="关联清单项" min-width="180" class-name="wrap-cell" />
+      <el-table-column label="复核状态" width="96">
         <template #default="{ row }">
           <el-tag :type="reviewTag(row.reviewStatus)" size="small" effect="plain">
             {{ row.reviewStatusName }}
@@ -174,6 +182,27 @@ const typeOptions: Record<string, string> = {
   OTHER: '其他',
 }
 
+/** 风险点：与后端 Dict.RISK_* 一一对应 */
+const riskOptions: Record<string, string> = {
+  DEVIATION: '偏差',
+  WRONG_QUOTA: '错套',
+  MISSING_QUOTA: '漏套',
+  DUPLICATE: '重复计费',
+  FEE_RULE: '取费规则',
+  DRAWING: '图纸不符',
+  DATA_INVALID: '数据异常',
+}
+
+function riskTag(risk?: string): 'danger' | 'warning' | 'info' {
+  if (risk === 'DEVIATION' || risk === 'WRONG_QUOTA') {
+    return 'danger'
+  }
+  if (risk === 'DUPLICATE' || risk === 'MISSING_QUOTA') {
+    return 'warning'
+  }
+  return 'info'
+}
+
 const rows = ref<IssueVO[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -184,7 +213,9 @@ const selection = ref<IssueVO[]>([])
 const detailVisible = ref(false)
 const current = ref<IssueVO>()
 const comment = ref('')
-const query = reactive<any>({ level: undefined, issueType: '', reviewStatus: '', keyword: '', page: 1, size: 20 })
+const query = reactive<any>({
+  level: undefined, riskType: '', issueType: '', reviewStatus: '', keyword: '', page: 1, size: 20,
+})
 const router = useRouter()
 
 /** 归因依据（后端确定性构造）：清单行/定额子目/取费规则/判定口径 */
@@ -299,7 +330,23 @@ async function batchReview(action: 'CONFIRM' | 'REJECT') {
 }
 
 function exportExcel() {
-  issueApi.export({ projectId: props.projectId })
+  const params: Record<string, unknown> = { projectId: props.projectId }
+  if (query.level) {
+    params.level = query.level
+  }
+  if (query.riskType) {
+    params.riskType = query.riskType
+  }
+  if (query.issueType) {
+    params.issueType = query.issueType
+  }
+  if (query.reviewStatus) {
+    params.reviewStatus = query.reviewStatus
+  }
+  if (query.keyword) {
+    params.keyword = query.keyword
+  }
+  issueApi.export(params)
 }
 
 onMounted(reload)
@@ -317,6 +364,7 @@ watch(() => props.filter, (filter) => {
   query.level = filter.level ?? undefined
   query.reviewStatus = filter.reviewStatus ?? ''
   query.issueType = ''
+  query.riskType = ''
   query.keyword = ''
   query.page = 1
   selection.value = []

@@ -315,3 +315,27 @@ CREATE TABLE IF NOT EXISTS manual_conclusion (
 -- 项目编号不唯一（同一项目编号下可有多张订单）：
 -- ALTER TABLE proj_project DROP INDEX uk_project_no, ADD INDEX idx_project_no (project_no);
 -- ALTER TABLE boq_item ADD COLUMN item_type VARCHAR(32) AFTER row_no, ADD COLUMN source_sheet VARCHAR(64) AFTER item_type;
+
+-- ------------------------------------------------------------
+-- 意见反馈：用户上报问题并附截图，项目经理可回复处理
+CREATE TABLE IF NOT EXISTS sys_feedback (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT COMMENT '提交人ID',
+  username VARCHAR(64) COMMENT '提交人账号',
+  real_name VARCHAR(64) COMMENT '提交人姓名',
+  feedback_type VARCHAR(32) NOT NULL COMMENT 'BUG 功能异常 / DATA 数据错误 / SUGGESTION 体验建议 / OTHER 其他',
+  title VARCHAR(200) NOT NULL COMMENT '问题标题',
+  content VARCHAR(2000) NOT NULL COMMENT '问题描述',
+  contact VARCHAR(100) COMMENT '联系方式（可选）',
+  page_url VARCHAR(255) COMMENT '提交时所在页面',
+  attachments VARCHAR(1000) COMMENT '截图相对路径，逗号分隔',
+  status VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING 待处理 / PROCESSING 处理中 / DONE 已解决',
+  reply VARCHAR(1000) COMMENT '处理回复',
+  reply_by VARCHAR(64) COMMENT '回复人',
+  reply_time DATETIME COMMENT '回复时间',
+  deleted TINYINT NOT NULL DEFAULT 0,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_feedback_user (user_id),
+  KEY idx_feedback_status (status)
+) COMMENT '意见反馈';

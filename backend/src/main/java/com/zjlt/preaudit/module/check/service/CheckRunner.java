@@ -55,6 +55,7 @@ public class CheckRunner {
     private final QuotaMatchService quotaMatchService;
     private final FeeCheckService feeCheckService;
     private final DrawingCheckService drawingCheckService;
+    private final DupCheckService dupCheckService;
     private final AiServiceClient aiClient;
     private final AiSettingsService aiSettingsService;
 
@@ -153,6 +154,9 @@ public class CheckRunner {
         taskMapper.updateById(task);
         issues.addAll(drawingCheckService.check(project, items));
 
+        // B4 重复计费：表七逐段明细里标记为疑似重复的段落，汇总成提示疑点（不核减金额）
+        issues.addAll(dupCheckService.check(project.getId()));
+
         Map<Long, BoqItem> itemById = allItems.stream()
                 .filter(x -> x.getId() != null)
                 .collect(java.util.stream.Collectors.toMap(BoqItem::getId, x -> x, (a, b) -> a));
@@ -162,18 +166,21 @@ public class CheckRunner {
         int high = (int) issues.stream().filter(x -> x.getLevel() == Dict.LEVEL_HIGH).count();
         int medium = (int) issues.stream().filter(x -> x.getLevel() == Dict.LEVEL_MEDIUM).count();
         int low = (int) issues.stream().filter(x -> x.getLevel() == Dict.LEVEL_LOW).count();
-        BigDecimal hitRate = quotaRows == 0 ? BigDecimal.ZERO.setScale(2)
+        // 没有应套定额的行时不参与统计（返回 null），避免空分母被算成 0% 拉低整体均值
+        BigDecimal hitRate = quotaRows == 0 ? null
                 : BigDecimal.valueOf(hitTop3 * 100.0 / quotaRows).setScale(2, RoundingMode.HALF_UP);
 
         CheckDtos.CheckSummary summary = new CheckDtos.CheckSummary(items.size(), issues.size(), high, medium, low,
-                hitRate, feeResult.directCost(), feeResult.feeTotal(), feeResult.expectedAmount(),
+                hitRate, quotaRows, hitTop3, matchedExact,
+                feeResult.directCost(), feeResult.feeTotal(), feeResult.expectedAmount(),
                 feeResult.settleAmount(), mixedPricing ? null : feeResult.deviation(),
                 System.currentTimeMillis() - start);
 
         task.setStatus(Dict.TASK_SUCCESS);
         task.setProgress(100);
-        task.setMessage(String.format("核查完成：%d 行清单，疑点 %d 条（高 %d / 中 %d / 低 %d），定额前三命中率 %s%%，精确匹配 %d 行",
-                items.size(), issues.size(), high, medium, low, hitRate.toPlainString(), matchedExact));
+        task.setMessage(String.format("核查完成：%d 行清单，疑点 %d 条（高 %d / 中 %d / 低 %d），定额自动匹配 %d/%d 行（%s%%），精确匹配 %d 行",
+                items.size(), issues.size(), high, medium, low, hitTop3, quotaRows,
+                hitRate == null ? "-" : hitRate.toPlainString(), matchedExact));
         task.setResultJson(JsonUtil.toJson(summary));
         taskMapper.updateById(task);
 

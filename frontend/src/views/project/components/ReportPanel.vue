@@ -39,12 +39,26 @@
           <el-button link type="primary" :disabled="row.status !== 'DRAFT'" @click="openEdit(row)">
             编辑
           </el-button>
-          <el-button link type="primary" @click="exportWord(row)">导出 Word</el-button>
-          <el-button link type="primary" @click="exportPdf(row)">导出 PDF</el-button>
+          <el-button
+            link
+            type="primary"
+            :disabled="!['CONFIRMED', 'EXPORTED'].includes(row.status)"
+            @click="exportWord(row)"
+          >
+            导出 Word
+          </el-button>
+          <el-button
+            link
+            type="primary"
+            :disabled="!['CONFIRMED', 'EXPORTED'].includes(row.status)"
+            @click="exportPdf(row)"
+          >
+            导出 PDF
+          </el-button>
           <el-button
             link
             type="success"
-            :disabled="!store.isManager || row.status === 'CONFIRMED'"
+            :disabled="!store.isManager || row.status !== 'DRAFT'"
             @click="confirm(row)"
           >
             确认
@@ -52,7 +66,7 @@
           <el-button
             link
             type="danger"
-            :disabled="row.status === 'CONFIRMED'"
+            :disabled="row.status === 'CONFIRMED' || row.status === 'EXPORTED'"
             @click="remove(row)"
           >
             删除

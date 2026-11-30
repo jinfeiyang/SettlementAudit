@@ -25,16 +25,17 @@ public class IssueController {
 
     private final IssueService issueService;
 
-    @Operation(summary = "疑点分页（三级分级 + 类型/复核状态筛选）")
+    @Operation(summary = "疑点分页（三级分级 + 风险点/类型/复核状态筛选）")
     @GetMapping
     public R<PageResult<IssueDtos.IssueVO>> page(@RequestParam(required = false) Long projectId,
                                                  @RequestParam(required = false) Integer level,
                                                  @RequestParam(required = false) String issueType,
+                                                 @RequestParam(required = false) String riskType,
                                                  @RequestParam(required = false) String reviewStatus,
                                                  @RequestParam(required = false) String keyword,
                                                  @RequestParam(defaultValue = "1") long page,
                                                  @RequestParam(defaultValue = "20") long size) {
-        return R.ok(issueService.page(projectId, level, issueType, reviewStatus, keyword, page, size));
+        return R.ok(issueService.page(projectId, level, issueType, riskType, reviewStatus, keyword, page, size));
     }
 
     @Operation(summary = "疑点统计")
@@ -73,8 +74,10 @@ public class IssueController {
     public void export(@RequestParam(required = false) Long projectId,
                        @RequestParam(required = false) Integer level,
                        @RequestParam(required = false) String issueType,
+                       @RequestParam(required = false) String riskType,
                        @RequestParam(required = false) String reviewStatus,
+                       @RequestParam(required = false) String keyword,
                        HttpServletResponse response) {
-        issueService.export(projectId, level, issueType, reviewStatus, response);
+        issueService.export(projectId, level, issueType, riskType, reviewStatus, keyword, response);
     }
 }

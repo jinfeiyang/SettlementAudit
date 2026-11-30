@@ -172,6 +172,9 @@ export interface IssueVO {
   boqItemId?: number
   issueType: string
   issueTypeName: string
+  /** 风险点：DEVIATION 偏差 / WRONG_QUOTA 错套 / MISSING_QUOTA 漏套 / DUPLICATE 重复计费 … */
+  riskType?: string
+  riskTypeName?: string
   level: number
   levelName: string
   ruleCode?: string
@@ -465,4 +468,45 @@ export interface AiSettings {
 export const settingsApi = {
   get: () => request.get<AiSettings>('/settings'),
   update: (data: AiSettings) => request.put<AiSettings>('/settings', data),
+}
+
+export interface FeedbackVO {
+  id: number
+  userId?: number
+  username?: string
+  realName?: string
+  feedbackType: string
+  feedbackTypeName: string
+  title: string
+  content: string
+  contact?: string
+  pageUrl?: string
+  attachments: string[]
+  status: string
+  statusName: string
+  reply?: string
+  replyBy?: string
+  replyTime?: string
+  createTime?: string
+}
+
+export interface FeedbackAttachment {
+  path: string
+  name: string
+  size: number
+  url: string
+}
+
+export const feedbackApi = {
+  submit: (data: Record<string, unknown>) => request.post<FeedbackVO>('/feedback', data),
+  page: (params: Record<string, unknown>) => request.get<PageResult<FeedbackVO>>('/feedback', { params }),
+  reply: (id: number, data: Record<string, unknown>) => request.post<FeedbackVO>(`/feedback/${id}/reply`, data),
+  upload: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request.post<FeedbackAttachment>('/feedback/attachment', form)
+  },
+  /** 截图需要带鉴权头，走 blob 再由前端转 objectURL */
+  attachment: (path: string) =>
+    request.get<Blob>('/feedback/attachment', { params: { path }, responseType: 'blob' }),
 }

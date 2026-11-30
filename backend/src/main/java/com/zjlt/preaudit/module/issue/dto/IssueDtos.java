@@ -14,7 +14,8 @@ public final class IssueDtos {
     }
 
     public record IssueVO(Long id, Long projectId, String projectName, Long boqItemId, String issueType,
-                          String issueTypeName, Integer level, String levelName, String ruleCode,
+                          String issueTypeName, String riskType, String riskTypeName,
+                          Integer level, String levelName, String ruleCode,
                           String refType, String refValue, String title, String detail,
                           String aiNote, String aiModel, String reviewStatus, String reviewStatusName,
                           LocalDateTime reviewTime, String reviewComment,

@@ -114,7 +114,7 @@ public class ReportService {
                         List.of("高风险疑点", String.valueOf(stats.high())),
                         List.of("中风险疑点", String.valueOf(stats.medium())),
                         List.of("低风险疑点", String.valueOf(stats.low())),
-                        List.of("定额前三命中率", percent(result.get("hitRate"))),
+                        List.of("定额自动匹配率", percent(result.get("hitRate"))),
                         List.of("清单直接费合计（元）", money(result.get("directCost"))),
                         List.of("应计取费合计（元）", money(result.get("feeTotal"))),
                         List.of("核算应计金额（元）", money(result.get("checkAmount"))),
@@ -145,7 +145,7 @@ public class ReportService {
                     Map.of("projectName", project.getProjectName(),
                             "engType", Dict.engType(project.getEngType()),
                             "issueHigh", stats.high(), "issueMedium", stats.medium(), "issueLow", stats.low(),
-                            "hitRate", String.valueOf(result.get("hitRate")),
+                            "hitRate", percent(result.get("hitRate")),
                             "topIssues", topIssues.stream().limit(10).map(Issue::getTitle).toList()));
             if (ai.isPresent()) {
                 advice = plainText(ai.get().content());
@@ -168,10 +168,12 @@ public class ReportService {
         report.setVersion(nextVersion(projectId));
         reportMapper.insert(report);
 
-        try {
+        // 先按状态机预判再流转：transit 在非法流转时抛 BizException，
+        // 若在外层事务内 catch 会把当前事务标记成 rollback-only，导致报告插入也被整体回滚。
+        if (Dict.canTransit(project.getStatus(), Dict.PROJ_REPORTED)) {
             projectService.transit(projectId, Dict.PROJ_REPORTED);
-        } catch (BizException ignored) {
-            // 状态不允许流转时仅生成报告，不改项目状态
+        } else {
+            log.info("项目 {} 当前状态 {}，仅生成报告，不流转到已出报告", projectId, project.getStatus());
         }
         return toVO(report);
     }
@@ -187,22 +189,22 @@ public class ReportService {
         return toVO(requireReport(id));
     }
 
-    /** 删除报告：已确认的报告为正式结论，不允许删除 */
+    /** 删除报告：已确认或已导出的报告为正式结论，不允许删除 */
     @Transactional
     public void delete(Long id) {
         Report report = requireReport(id);
-        if (Dict.REPORT_CONFIRMED.equals(report.getStatus())) {
-            throw new BizException("报告已确认，不能删除");
+        if (Dict.REPORT_CONFIRMED.equals(report.getStatus()) || Dict.REPORT_EXPORTED.equals(report.getStatus())) {
+            throw new BizException("报告已确认或已导出，不能删除");
         }
         reportMapper.deleteById(id);
     }
 
-    /** 编辑报告（标题/结构化内容） */
+    /** 编辑报告（标题/结构化内容）：仅草稿可编辑 */
     @Transactional
     public ReportDtos.ReportVO update(Long id, ReportDtos.SaveReq req) {
         Report report = requireReport(id);
-        if (Dict.REPORT_CONFIRMED.equals(report.getStatus())) {
-            throw new BizException("报告已确认，若需修改请重新生成初稿");
+        if (!Dict.REPORT_DRAFT.equals(report.getStatus())) {
+            throw new BizException("仅草稿报告可编辑，若需修改请重新生成初稿");
         }
         if (StringUtils.hasText(req.title())) {
             report.setTitle(req.title().trim());
@@ -215,7 +217,7 @@ public class ReportService {
         return toVO(report);
     }
 
-    /** 项目经理确认（D4）：仅 MANAGER 角色可确认 */
+    /** 项目经理确认（D4）：仅 MANAGER 角色可确认草稿 */
     @Transactional
     public ReportDtos.ReportVO confirm(Long id) {
         if (!"MANAGER".equals(UserContext.roleCode())) {
@@ -224,6 +226,9 @@ public class ReportService {
         Report report = requireReport(id);
         if (Dict.REPORT_CONFIRMED.equals(report.getStatus())) {
             return toVO(report);
+        }
+        if (!Dict.REPORT_DRAFT.equals(report.getStatus())) {
+            throw new BizException("仅草稿报告可确认");
         }
         report.setStatus(Dict.REPORT_CONFIRMED);
         report.setConfirmUserId(UserContext.userId());
@@ -235,6 +240,7 @@ public class ReportService {
     /** 导出 Word（D5） */
     public void exportWord(Long id, HttpServletResponse response) {
         Report report = requireReport(id);
+        requireExportable(report);
         Project project = projectMapper.selectById(report.getProjectId());
         ReportDtos.ReportContent content = JsonUtil.fromJson(report.getContent(), ReportDtos.ReportContent.class);
         List<ReportDtos.Section> sections = content == null || content.sections() == null
@@ -299,6 +305,7 @@ public class ReportService {
      */
     public void exportPdf(Long id, HttpServletResponse response) {
         Report report = requireReport(id);
+        requireExportable(report);
         Project project = projectMapper.selectById(report.getProjectId());
         ReportDtos.ReportContent content = JsonUtil.fromJson(report.getContent(), ReportDtos.ReportContent.class);
         List<ReportDtos.Section> sections = content == null || content.sections() == null
@@ -463,9 +470,10 @@ public class ReportService {
                 .append(" 条：证据完整且偏差达到高风险阈值（数量/金额一致性错误、有价行未套定额、取费偏差超 15% 且可核算行占比≥80%、图纸数量偏差≥20%）。建议逐条核对清单原文、结算书与图纸后要求整改。\n");
         sb.append("2. 中风险疑点 ").append(stats.medium())
                 .append(" 条：偏差较小或证据需补强（语义召回/单位换算命中、图纸无对应、取费基数含估算值、图纸数量偏差 5%~20%）。建议结合项目特征、图纸定位与定额说明人工确认。\n");
-        sb.append("3. 定额前三命中率 ")
+        sb.append("3. 定额自动匹配率 ")
                 .append(percent(result.get("hitRate")))
-                .append("，低于 85% 时建议补充规则库定额子目与特征关键词，提升自动匹配质量。\n");
+                .append("（精确匹配与语义召回达阈值的行占应套定额行）。低于 85% 时建议补充规则库定额子目与特征关键词；")
+                .append("清单自带定额编号的行按已套用处理，其套用是否恰当仍需人工复核。\n");
         sb.append("4. 复核完成后由项目经理确认报告结论；AI 生成内容仅为文字建议，不构成审计结论。");
         return sb.toString();
     }
@@ -544,6 +552,13 @@ public class ReportService {
             }
         }
         return text;
+    }
+
+    /** 导出只允许已确认或已导出的报告，草稿需先由项目经理确认 */
+    private void requireExportable(Report report) {
+        if (!Dict.REPORT_CONFIRMED.equals(report.getStatus()) && !Dict.REPORT_EXPORTED.equals(report.getStatus())) {
+            throw new BizException("仅已确认的报告可导出，请先由项目经理确认");
+        }
     }
 
     private ReportDtos.ReportVO toVO(Report r) {

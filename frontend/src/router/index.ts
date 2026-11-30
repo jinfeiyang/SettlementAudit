@@ -58,6 +58,12 @@ const router = createRouter({
           component: () => import('@/views/system/UserManageView.vue'),
           meta: { title: '用户管理', icon: 'User', managerOnly: true },
         },
+        {
+          path: 'feedback',
+          name: 'Feedback',
+          component: () => import('@/views/feedback/FeedbackView.vue'),
+          meta: { title: '意见反馈', icon: 'ChatDotSquare' },
+        },
       ],
     },
   ],

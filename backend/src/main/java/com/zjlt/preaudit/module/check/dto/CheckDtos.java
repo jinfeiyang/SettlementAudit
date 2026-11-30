@@ -37,9 +37,13 @@ public final class CheckDtos {
                             BigDecimal estimatedAmount, BigDecimal coverage, List<FeeLine> lines) {
     }
 
-    /** 核查结果摘要（落 async_task.result_json，供工作台指标展示） */
+    /**
+     * 核查结果摘要（落 async_task.result_json，供工作台指标展示）。
+     * quotaRows/hitTop3/matchedExact 用于按行加权汇总，避免不同规模项目被等权平均。
+     */
     public record CheckSummary(int items, int issues, int issueHigh, int issueMedium, int issueLow,
-                               BigDecimal hitRate, BigDecimal directCost, BigDecimal feeTotal,
+                               BigDecimal hitRate, int quotaRows, int hitTop3, int matchedExact,
+                               BigDecimal directCost, BigDecimal feeTotal,
                                BigDecimal checkAmount, BigDecimal settleAmount, BigDecimal feeDeviation,
                                long durationMs) {
     }

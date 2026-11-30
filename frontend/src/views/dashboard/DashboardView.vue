@@ -98,11 +98,14 @@ const cards = computed(() => [
   {
     label: '平均清单可解析率',
     value: percent(data.value.avgParseRate),
+    sub: '按清单文件解析结果均值',
     color: '#67c23a',
   },
   {
-    label: '平均定额前三命中率',
+    // 口径：精确匹配行 + 语义召回达阈值行 / 应套定额行，按行加权汇总
+    label: '平均定额自动匹配率',
     value: percent(data.value.avgHitRate),
+    sub: `精确 ${percent(data.value.avgExactRate, 1)} · 语义 ${percent(data.value.avgSemanticRate, 1)} · 未匹配 ${percent(data.value.avgUnmatchedRate, 1)}`,
     color: '#e6a23c',
   },
 ])

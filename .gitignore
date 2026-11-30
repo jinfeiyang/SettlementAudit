@@ -24,6 +24,11 @@ scripts/.aitable_records.json
 # 浏览器自动化工具的页面快照（本地调试产物）
 .playwright-cli/
 
+# 演示视频生成中间产物（保留 make_video.py，忽略录制素材与合成中间文件）
+scripts/demo-video/frames/
+scripts/demo-video/work/
+scripts/demo-video/check/
+
 # 系统与 IDE
 .DS_Store
 .idea/

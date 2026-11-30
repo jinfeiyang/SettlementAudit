@@ -34,8 +34,13 @@ public class FileStorageService {
 
     /** 保存文件，返回相对路径（projectId/uuid.ext） */
     public String save(Long projectId, String originalFilename, InputStream in) {
+        return save(String.valueOf(projectId), originalFilename, in);
+    }
+
+    /** 按业务域保存（如 feedback/uuid.jpg），返回相对路径 */
+    public String save(String scope, String originalFilename, InputStream in) {
         String ext = extension(originalFilename);
-        String relative = projectId + "/" + UUID.randomUUID().toString().replace("-", "") + ext;
+        String relative = scope + "/" + UUID.randomUUID().toString().replace("-", "") + ext;
         Path target = root.resolve(relative).normalize();
         if (!target.startsWith(root)) {
             throw new BizException("非法的文件路径");

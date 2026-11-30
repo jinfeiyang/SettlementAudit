@@ -45,11 +45,18 @@
       <el-table-column label="操作" width="300" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="preview(row)">预览</el-button>
-          <el-button link type="primary" @click="exportWord(row)">导出 Word</el-button>
+          <el-button
+            link
+            type="primary"
+            :disabled="!['CONFIRMED', 'EXPORTED'].includes(row.status)"
+            @click="exportWord(row)"
+          >
+            导出 Word
+          </el-button>
           <el-button
             link
             type="success"
-            :disabled="!store.isManager || row.status === 'CONFIRMED'"
+            :disabled="!store.isManager || row.status !== 'DRAFT'"
             @click="confirm(row)"
           >
             确认
@@ -57,7 +64,7 @@
           <el-button
             link
             type="danger"
-            :disabled="row.status === 'CONFIRMED'"
+            :disabled="row.status === 'CONFIRMED' || row.status === 'EXPORTED'"
             @click="remove(row)"
           >
             删除

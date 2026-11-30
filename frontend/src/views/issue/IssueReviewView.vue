@@ -20,6 +20,11 @@
           <el-option label="低" :value="1" />
         </el-select>
       </el-form-item>
+      <el-form-item label="风险点">
+        <el-select v-model="query.riskType" placeholder="全部" clearable style="width: 140px">
+          <el-option v-for="(label, value) in riskOptions" :key="value" :label="label" :value="value" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="类型">
         <el-select v-model="query.issueType" placeholder="全部" clearable style="width: 140px">
           <el-option v-for="(label, value) in typeOptions" :key="value" :label="label" :value="value" />
@@ -45,31 +50,36 @@
       empty-text="无疑点数据"
       :height="tableHeight"
     >
-      <el-table-column label="级别" width="80">
+      <el-table-column label="级别" width="72">
         <template #default="{ row }">
           <el-tag :type="levelTag(row.level)" size="small" effect="dark">{{ row.levelName }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="projectName" label="项目" min-width="300" class-name="wrap-cell" />
-      <el-table-column prop="issueTypeName" label="类型" width="110" />
-      <el-table-column prop="title" label="疑点标题" min-width="260" class-name="wrap-cell" />
-      <el-table-column prop="detail" label="判定依据" min-width="360" class-name="wrap-cell">
+      <el-table-column prop="projectName" label="项目" min-width="200" class-name="wrap-cell" />
+      <el-table-column label="风险点" width="92">
+        <template #default="{ row }">
+          <el-tag :type="riskTag(row.riskType)" size="small" effect="plain">{{ row.riskTypeName || '-' }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="issueTypeName" label="类型" width="96" />
+      <el-table-column prop="title" label="疑点标题" min-width="200" class-name="wrap-cell" />
+      <el-table-column prop="detail" label="判定依据" min-width="280" class-name="wrap-cell">
         <template #default="{ row }">{{ row.detail || '-' }}</template>
       </el-table-column>
-      <el-table-column label="清单行号" width="100" align="center">
+      <el-table-column label="清单行号" width="88" align="center">
         <template #default="{ row }">
           <el-button v-if="row.rowNo" link type="primary" @click="locate(row)">{{ row.rowNo }}</el-button>
           <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column label="复核状态" width="110">
+      <el-table-column label="复核状态" width="96">
         <template #default="{ row }">
           <el-tag :type="reviewTag(row.reviewStatus)" size="small" effect="plain">
             {{ row.reviewStatusName }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="190" fixed="right">
+      <el-table-column label="操作" width="170" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="locate(row)">定位</el-button>
           <el-button link type="success" @click="review(row, 'CONFIRM')">确认</el-button>
@@ -118,10 +128,32 @@ const typeOptions: Record<string, string> = {
   OTHER: '其他',
 }
 
+/** 风险点：与后端 Dict.RISK_* 一一对应，按业务性质区分疑点 */
+const riskOptions: Record<string, string> = {
+  DEVIATION: '偏差',
+  WRONG_QUOTA: '错套',
+  MISSING_QUOTA: '漏套',
+  DUPLICATE: '重复计费',
+  FEE_RULE: '取费规则',
+  DRAWING: '图纸不符',
+  DATA_INVALID: '数据异常',
+}
+
+function riskTag(risk?: string): 'danger' | 'warning' | 'success' | 'info' {
+  if (risk === 'DEVIATION' || risk === 'WRONG_QUOTA') {
+    return 'danger'
+  }
+  if (risk === 'DUPLICATE' || risk === 'MISSING_QUOTA') {
+    return 'warning'
+  }
+  return 'info'
+}
+
 const query = reactive<any>({
   projectId: undefined,
   level: undefined,
   issueType: '',
+  riskType: '',
   reviewStatus: '',
   page: 1,
   size: 20,
@@ -149,6 +181,7 @@ function reset() {
   query.projectId = undefined
   query.level = undefined
   query.issueType = ''
+  query.riskType = ''
   query.reviewStatus = ''
   query.page = 1
   reload()
@@ -191,6 +224,9 @@ function exportExcel() {
   if (query.issueType) {
     params.issueType = query.issueType
   }
+  if (query.riskType) {
+    params.riskType = query.riskType
+  }
   if (query.reviewStatus) {
     params.reviewStatus = query.reviewStatus
   }
@@ -211,6 +247,10 @@ onMounted(async () => {
   const issueType = route.query.issueType as string | undefined
   if (issueType) {
     query.issueType = issueType
+  }
+  const riskType = route.query.riskType as string | undefined
+  if (riskType) {
+    query.riskType = riskType
   }
   const res = await projectApi.page({ page: 1, size: 100 })
   projects.value = res.records

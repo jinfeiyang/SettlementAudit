@@ -41,7 +41,8 @@ public class IssueService {
     private final ProjectMapper projectMapper;
 
     public PageResult<IssueDtos.IssueVO> page(Long projectId, Integer level, String issueType,
-                                              String reviewStatus, String keyword, long page, long size) {
+                                              String riskType, String reviewStatus, String keyword,
+                                              long page, long size) {
         Page<Issue> p = new Page<>(Math.max(1, page), Math.min(200, Math.max(1, size)));
         LambdaQueryWrapper<Issue> w = Wrappers.<Issue>lambdaQuery()
                 .eq(projectId != null, Issue::getProjectId, projectId)
@@ -49,6 +50,7 @@ public class IssueService {
                 .eq(StringUtils.hasText(issueType), Issue::getIssueType, issueType)
                 .eq(StringUtils.hasText(reviewStatus), Issue::getReviewStatus, reviewStatus)
                 .orderByDesc(Issue::getLevel).orderByAsc(Issue::getProjectId).orderByAsc(Issue::getId);
+        applyRisk(w, riskType);
         if (StringUtils.hasText(keyword)) {
             String kw = keyword.trim();
             w.and(q -> q.like(Issue::getTitle, kw).or().like(Issue::getDetail, kw)
@@ -56,6 +58,34 @@ public class IssueService {
         }
         issueMapper.selectPage(p, w);
         return PageResult.of(p, converter(p.getRecords()));
+    }
+
+    /**
+     * 按风险点过滤：已知 ruleCode 走 IN，ruleCode 为空的历史疑点按 issueType 兜底。
+     * 两者都取不到映射的风险点返回空集，避免退化成全表查询。
+     */
+    private void applyRisk(LambdaQueryWrapper<Issue> w, String riskType) {
+        if (!StringUtils.hasText(riskType)) {
+            return;
+        }
+        List<String> codes = Dict.riskRuleCodes(riskType);
+        String fallback = Dict.riskFallbackIssueType(riskType);
+        if (codes.isEmpty() && fallback == null) {
+            w.eq(Issue::getId, -1L);
+            return;
+        }
+        w.and(q -> {
+            if (!codes.isEmpty()) {
+                q.in(Issue::getRuleCode, codes);
+            }
+            if (fallback != null) {
+                if (codes.isEmpty()) {
+                    q.isNull(Issue::getRuleCode).eq(Issue::getIssueType, fallback);
+                } else {
+                    q.or(r -> r.isNull(Issue::getRuleCode).eq(Issue::getIssueType, fallback));
+                }
+            }
+        });
     }
 
     public IssueDtos.IssueVO get(Long id) {
@@ -130,16 +160,23 @@ public class IssueService {
         issue.setReviewTime(LocalDateTime.now());
     }
 
-    public void export(Long projectId, Integer level, String issueType, String reviewStatus,
-                       HttpServletResponse response) {
-        List<Issue> issues = issueMapper.selectList(Wrappers.<Issue>lambdaQuery()
+    public void export(Long projectId, Integer level, String issueType, String riskType, String reviewStatus,
+                       String keyword, HttpServletResponse response) {
+        LambdaQueryWrapper<Issue> w = Wrappers.<Issue>lambdaQuery()
                 .eq(projectId != null, Issue::getProjectId, projectId)
                 .eq(level != null, Issue::getLevel, level)
                 .eq(StringUtils.hasText(issueType), Issue::getIssueType, issueType)
                 .eq(StringUtils.hasText(reviewStatus), Issue::getReviewStatus, reviewStatus)
-                .orderByDesc(Issue::getLevel).orderByAsc(Issue::getId));
+                .orderByDesc(Issue::getLevel).orderByAsc(Issue::getId);
+        applyRisk(w, riskType);
+        if (StringUtils.hasText(keyword)) {
+            String kw = keyword.trim();
+            w.and(q -> q.like(Issue::getTitle, kw).or().like(Issue::getDetail, kw)
+                    .or().like(Issue::getRefValue, kw));
+        }
+        List<Issue> issues = issueMapper.selectList(w);
         List<IssueDtos.IssueVO> vos = toVOList(issues);
-        List<String> headers = List.of("序号", "级别", "类型", "疑点标题", "清单行号", "清单编号", "清单名称",
+        List<String> headers = List.of("序号", "级别", "风险点", "类型", "疑点标题", "清单行号", "清单编号", "清单名称",
                 "单位", "工程量", "综合单价", "合价", "判定明细", "AI 归因建议", "复核状态", "复核意见");
         List<List<String>> rows = new ArrayList<>();
         for (int i = 0; i < vos.size(); i++) {
@@ -147,6 +184,7 @@ public class IssueService {
             rows.add(List.of(
                     String.valueOf(i + 1),
                     nvl(v.levelName()),
+                    nvl(v.riskTypeName()),
                     nvl(v.issueTypeName()),
                     nvl(v.title()),
                     v.rowNo() == null ? "" : String.valueOf(v.rowNo()),
@@ -207,9 +245,11 @@ public class IssueService {
             Integer rowNo = item != null ? item.getRowNo()
                     : (issue.getRefValue() != null && issue.getRefValue().matches("\\d+")
                     ? Integer.valueOf(issue.getRefValue()) : null);
+            String riskType = Dict.riskType(issue.getRuleCode(), issue.getIssueType());
             return new IssueDtos.IssueVO(issue.getId(), issue.getProjectId(),
                     projectNames.get(issue.getProjectId()), issue.getBoqItemId(), issue.getIssueType(),
-                    Dict.issueType(issue.getIssueType()), issue.getLevel(), Dict.level(issue.getLevel()),
+                    Dict.issueType(issue.getIssueType()), riskType, Dict.riskTypeName(riskType),
+                    issue.getLevel(), Dict.level(issue.getLevel()),
                     issue.getRuleCode(), issue.getRefType(), issue.getRefValue(), issue.getTitle(),
                     issue.getDetail(), issue.getAiNote(), issue.getAiModel(), issue.getReviewStatus(),
                     Dict.reviewStatus(issue.getReviewStatus()), issue.getReviewTime(), issue.getReviewComment(),
