@@ -21,10 +21,11 @@
       <el-header class="header">
         <span class="title">通信工程造价结算 AI 预审分析工具</span>
         <div class="right">
-          <el-tooltip content="开启后，核查时用 AI 为疑点生成归因说明（不影响判定与金额）" placement="bottom">
+          <el-tooltip :content="aiTooltip" placement="bottom">
             <div class="ai-switch">
               <span>AI 归因</span>
               <el-switch v-model="aiAttribution" size="small" :loading="aiSwitchLoading" @change="onAttributionChange" />
+              <span class="ai-dot" :class="`ai-dot--${aiStatusLevel}`" />
             </div>
           </el-tooltip>
           <el-tag v-if="store.user" size="small" effect="plain">{{ store.user.roleName }}</el-tag>
@@ -54,7 +55,7 @@ import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useMenus } from '@/composables/useMenus'
 import { useAppStore } from '@/stores/app'
-import { settingsApi } from '@/api'
+import { settingsApi, type AiSettings } from '@/api'
 import {
   ArrowDown,
   ChatDotSquare,
@@ -109,12 +110,36 @@ const aiAttribution = ref(false)
 const aiSwitchLoading = ref(false)
 // 报告 AI 开关已移到报告页，这里仅保留其值以免切换归因开关时覆盖对方状态
 const reportAiEnabled = ref(false)
+// AI 服务健康状态：让开关旁边的圆点能区分「服务正常 / 可达但大模型未配置 / 不可达」
+const aiStatus = ref('')
+const aiStatusMessage = ref('')
+
+const aiStatusLevel = computed(() => {
+  if (!aiAttribution.value) return 'off'
+  // 后端未返回状态（旧版本后端或接口异常）时显示灰色未知，不能误判成不可达
+  if (!aiStatus.value) return 'unknown'
+  if (aiStatus.value === 'OK') return 'ok'
+  if (aiStatus.value === 'LLM_NOT_CONFIGURED') return 'warn'
+  return 'error'
+})
+
+const aiTooltip = computed(() => {
+  const base = '开启后，核查时用 AI 为疑点生成归因说明（不影响判定与金额）'
+  if (!aiAttribution.value) return base
+  if (!aiStatus.value) return `${base}｜未获取到 AI 服务状态`
+  return `AI 归因已开启｜${aiStatusMessage.value || aiStatus.value}`
+})
+
+function applySettings(settings: AiSettings) {
+  aiAttribution.value = settings.llmAttributionEnabled
+  reportAiEnabled.value = settings.reportAiEnabled
+  aiStatus.value = settings.aiStatus || ''
+  aiStatusMessage.value = settings.aiStatusMessage || ''
+}
 
 onMounted(async () => {
   try {
-    const settings = await settingsApi.get()
-    aiAttribution.value = settings.llmAttributionEnabled
-    reportAiEnabled.value = settings.reportAiEnabled
+    applySettings(await settingsApi.get())
   } catch {
     // 设置读取失败时保持默认关闭，不阻断页面
   }
@@ -127,9 +152,16 @@ async function onAttributionChange() {
       llmAttributionEnabled: aiAttribution.value,
       reportAiEnabled: reportAiEnabled.value,
     })
-    aiAttribution.value = settings.llmAttributionEnabled
-    reportAiEnabled.value = settings.reportAiEnabled
-    ElMessage.success(aiAttribution.value ? '已开启 AI 归因' : '已关闭 AI 归因')
+    applySettings(settings)
+    if (!aiAttribution.value) {
+      ElMessage.success('已关闭 AI 归因')
+    } else if (aiStatus.value === 'OK') {
+      ElMessage.success('已开启 AI 归因')
+    } else if (!aiStatus.value) {
+      ElMessage.info('已开启 AI 归因，但未获取到 AI 服务状态，请确认后端已更新并重启')
+    } else {
+      ElMessage.warning(`已开启 AI 归因，但${aiStatusMessage.value || 'AI 服务状态异常'}，重新核查前请先处理`)
+    }
   } catch {
     aiAttribution.value = !aiAttribution.value
     ElMessage.error('AI 设置失败')
@@ -184,5 +216,23 @@ async function onAttributionChange() {
   font-size: 13px;
   color: #606266;
   cursor: default;
+}
+.ai-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #c0c4cc;
+}
+.ai-dot--ok {
+  background-color: #67c23a;
+}
+.ai-dot--warn {
+  background-color: #e6a23c;
+}
+.ai-dot--unknown {
+  background-color: #909399;
+}
+.ai-dot--error {
+  background-color: #f56c6c;
 }
 </style>

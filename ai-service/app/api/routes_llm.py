@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services import llm_gateway
-from app.services.llm_gateway import LlmNotConfigured
+from app.services.llm_gateway import LlmNotConfigured, LlmRateLimited
 
 router = APIRouter(prefix="/llm", tags=["llm"])
 
@@ -31,6 +31,9 @@ async def chat(inp: ChatIn) -> ChatOut:
         result = await llm_gateway.chat(inp.task_type, inp.prompt, inp.context)
     except LlmNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except LlmRateLimited as exc:
+        # 429 语义直接透传：Java 侧据此返回「限流」而不是笼统的「调用失败」
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 模型侧异常统一转为 502，由 Java 降级
         raise HTTPException(status_code=502, detail=f"LLM 调用失败：{exc}") from exc
     return ChatOut(task_type=inp.task_type, content=result["content"],

@@ -16,12 +16,20 @@ public class AiSettingsService {
 
     private final AtomicBoolean llmAttributionEnabled;
     private final AtomicBoolean reportAiEnabled;
+    /** AI 服务总开关（preaudit.ai-service.enabled）：关闭时不发起任何远程调用，仅影响状态展示 */
+    private final boolean aiServiceEnabled;
 
     public AiSettingsService(
             @Value("${preaudit.check.llm-attribution-enabled:false}") boolean attributionInitial,
-            @Value("${preaudit.report.ai-enabled:false}") boolean reportInitial) {
+            @Value("${preaudit.report.ai-enabled:false}") boolean reportInitial,
+            @Value("${preaudit.ai-service.enabled:true}") boolean aiServiceEnabled) {
         this.llmAttributionEnabled = new AtomicBoolean(attributionInitial);
         this.reportAiEnabled = new AtomicBoolean(reportInitial);
+        this.aiServiceEnabled = aiServiceEnabled;
+    }
+
+    public boolean isAiServiceEnabled() {
+        return aiServiceEnabled;
     }
 
     public boolean isLlmAttributionEnabled() {

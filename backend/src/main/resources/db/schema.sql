@@ -222,6 +222,7 @@ CREATE TABLE IF NOT EXISTS issue (
   detail TEXT COMMENT '确定性内核判定明细',
   ai_note TEXT COMMENT 'LLM 归因解释（仅建议，不写入金额/结论）',
   ai_model VARCHAR(64) COMMENT '生成 ai_note 的模型标识',
+  ai_error VARCHAR(255) COMMENT 'AI 归因失败原因码+说明（成功为空，供运维定位）',
   ai_references TEXT COMMENT '归因依据 JSON（清单行/定额/取费规则/判定口径）',
   figure_ref TEXT COMMENT '图纸图元引用 JSON（文件/图元ID/图框/坐标框）',
   review_status VARCHAR(32) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/CONFIRMED/REJECTED',
@@ -342,3 +343,7 @@ CREATE TABLE IF NOT EXISTS sys_feedback (
   KEY idx_feedback_user (user_id),
   KEY idx_feedback_status (status)
 ) COMMENT '意见反馈';
+
+-- ============ 增量迁移（已上线环境手工执行；新建库无需执行） ============
+-- v0.2 疑点 AI 归因失败原因（用于定位「为什么没有 AI 归因」）
+-- ALTER TABLE issue ADD COLUMN ai_error VARCHAR(255) COMMENT 'AI 归因失败原因码+说明（成功为空，供运维定位）' AFTER ai_model;

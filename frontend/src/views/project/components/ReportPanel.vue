@@ -93,14 +93,13 @@
           <section v-for="(section, index) in sections" :key="index">
             <h3>{{ section.title }}</h3>
             <template v-if="section.type === 'table'">
-              <el-table :data="toTableData(section)" size="small" border>
+              <el-table :data="toTableData(section)" size="small" border class="report-table">
                 <el-table-column
                   v-for="(col, colIndex) in section.columns || []"
                   :key="colIndex"
                   :prop="`c${colIndex}`"
                   :label="col"
-                  min-width="110"
-                  show-overflow-tooltip
+                  min-width="130"
                 />
               </el-table>
             </template>
@@ -333,6 +332,13 @@ watch(() => props.refreshKey, () => load())
 }
 .report {
   padding: 0 8px;
+}
+/* 报告正文表格：单元格内容按原文完整换行展示，不做单行省略 */
+.report-table :deep(.cell) {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
 }
 .report-title {
   text-align: center;

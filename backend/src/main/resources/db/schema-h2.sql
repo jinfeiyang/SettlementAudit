@@ -209,6 +209,7 @@ CREATE TABLE IF NOT EXISTS issue (
   detail CLOB,
   ai_note CLOB,
   ai_model VARCHAR(64),
+  ai_error VARCHAR(255),
   ai_references CLOB,
   figure_ref CLOB,
   review_status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
@@ -220,6 +221,8 @@ CREATE TABLE IF NOT EXISTS issue (
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_issue_project ON issue(project_id, level);
+-- 兼容已存在的本地库文件：CREATE TABLE IF NOT EXISTS 不会补列，旧库启动时补上 AI 归因失败原因列
+ALTER TABLE issue ADD COLUMN IF NOT EXISTS ai_error VARCHAR(255);
 
 CREATE TABLE IF NOT EXISTS report (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,

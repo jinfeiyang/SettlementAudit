@@ -211,6 +211,8 @@ export interface IssueVO {
   detail?: string
   aiNote?: string
   aiModel?: string
+  /** AI 归因失败原因「CODE: 说明」，成功时为空 */
+  aiError?: string
   /** 归因依据 JSON：清单行/定额子目/取费规则/判定口径 */
   aiReferences?: string
   /** 图元引用 JSON：文件/图元ID/图框/坐标框，疑点直达图纸高亮 */
@@ -492,6 +494,12 @@ export const dashboardApi = {
 export interface AiSettings {
   llmAttributionEnabled: boolean
   reportAiEnabled: boolean
+  /** AI 服务状态：OK / AI_SERVICE_DISABLED / SERVICE_UNAVAILABLE / LLM_NOT_CONFIGURED */
+  aiStatus?: string
+  aiStatusMessage?: string
+  aiServiceReachable?: boolean
+  llmConfigured?: boolean
+  odaConfigured?: boolean
 }
 
 export const settingsApi = {

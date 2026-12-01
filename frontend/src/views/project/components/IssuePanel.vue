@@ -129,7 +129,18 @@
           :title="`模型：${current.aiModel || '未知'}`"
           :description="current.aiNote"
         />
-        <el-empty v-else description="暂无 AI 归因建议（AI 服务未配置或调用失败），下方确定性依据仍可核对" :image-size="60" />
+        <el-alert
+          v-else-if="aiErrorInfo"
+          :type="aiErrorInfo.type"
+          :closable="false"
+          :title="`未生成 AI 归因：${aiErrorInfo.title}`"
+          :description="aiErrorInfo.desc"
+        />
+        <el-empty
+          v-else
+          description="该疑点为历史数据（未记录 AI 归因状态），重新核查后可生成；下方确定性依据仍可核对"
+          :image-size="60"
+        />
 
         <h4>参考依据（确定性核算出处）</h4>
         <div v-if="evidences.length" class="evidences">
@@ -247,6 +258,60 @@ const tableHeight = useTableHeight(tableRef)
 const selection = ref<IssueVO[]>([])
 const detailVisible = ref(false)
 const current = ref<IssueVO>()
+
+/** AI 归因失败原因码 → 展示文案（与后端 issue.ai_error 的前缀对应） */
+function aiErrorMeta(raw: string): { type: 'warning' | 'error' | 'info'; title: string; desc: string } {
+  const separator = raw.indexOf(':')
+  const code = (separator >= 0 ? raw.slice(0, separator) : raw).trim()
+  const message = separator >= 0 ? raw.slice(separator + 1).trim() : ''
+  const detail = (fallback: string) => (message ? `${message}；${fallback}` : fallback)
+  switch (code) {
+    case 'AI_DISABLED':
+      return {
+        type: 'info',
+        title: 'AI 归因未开启',
+        desc: detail('在页面右上角打开「AI 归因」开关后重新执行核查即可生成。'),
+      }
+    case 'LLM_NOT_CONFIGURED':
+      return {
+        type: 'warning',
+        title: '大模型未配置',
+        desc: detail('AI 服务可达，但未配置 AI_LLM_BASE_URL / AI_LLM_API_KEY，请联系管理员配置后重新核查。'),
+      }
+    case 'SERVICE_UNAVAILABLE':
+      return {
+        type: 'warning',
+        title: 'AI 服务不可达',
+        desc: detail('请检查 preaudit-ai 服务运行状态与网络连通性后重新核查。'),
+      }
+    case 'AI_SERVICE_DISABLED':
+      return {
+        type: 'info',
+        title: 'AI 服务未启用',
+        desc: detail('后端配置 AI_SERVICE_ENABLED=false，如需归因请开启该配置。'),
+      }
+    case 'BUDGET_EXCEEDED':
+      return {
+        type: 'info',
+        title: '超出单次归因上限',
+        desc: detail('单次核查仅对前 50 条疑点生成归因，本条可先复核，或减少疑点后重新核查。'),
+      }
+    case 'EMPTY_RESPONSE':
+      return { type: 'warning', title: '模型返回为空', desc: detail('可稍后重新核查重试。') }
+    case 'RATE_LIMITED':
+      return {
+        type: 'warning',
+        title: '大模型网关限流',
+        desc: detail('触发模型网关 429 限流，稍后重新核查即可；已生成的归因不受影响。'),
+      }
+    case 'CALL_FAILED':
+      return { type: 'warning', title: 'AI 调用失败', desc: detail('请查看服务端日志排查模型侧异常。') }
+    default:
+      return { type: 'warning', title: code || '未知原因', desc: message || '请查看服务端日志排查。' }
+  }
+}
+
+const aiErrorInfo = computed(() => (current.value?.aiError ? aiErrorMeta(current.value.aiError) : null))
 const comment = ref('')
 const query = reactive<any>({
   level: undefined, riskType: '', issueType: '', reviewStatus: '', keyword: '', page: 1, size: 20,

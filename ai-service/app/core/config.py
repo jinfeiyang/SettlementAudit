@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     llm_model: str = "yuanjing-default"
     llm_timeout_seconds: float = 60.0
     llm_max_retries: int = 2
+    # 并发上限：AI 网关按 QPS 限流，一次核查会并发请求多条疑点，
+    # 排队（默认 2 并发）比打满配额触发 429 更稳；网关配额富余时可调大。
+    llm_max_concurrency: int = 2
+    # 429/5xx 重试的基础退避秒数（指数退避，优先采用 Retry-After 响应头）
+    llm_retry_backoff_seconds: float = 2.0
     llm_temperature: float = 0.2
     llm_max_tokens: int = 1200
 

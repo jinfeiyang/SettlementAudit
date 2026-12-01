@@ -32,6 +32,12 @@ public class Issue extends BaseEntity {
     /** LLM 归因解释（仅建议，不写金额、不下结论） */
     private String aiNote;
     private String aiModel;
+    /**
+     * AI 归因失败原因：AI_DISABLED 开关未开 / SERVICE_UNAVAILABLE 服务不可达 /
+     * LLM_NOT_CONFIGURED 大模型未配置 / CALL_FAILED 调用失败 / EMPTY_RESPONSE 空响应 / BUDGET_EXCEEDED 超出单次生成上限。
+     * 成功时为 null。仅用于运维定位与前端提示，不参与判定。
+     */
+    private String aiError;
     /** 归因依据（JSON 数组）：清单行/定额子目/取费规则/判定口径，确定性内核给出，不依赖模型 */
     private String aiReferences;
     /** 图纸图元引用（JSON）：文件/图元ID/图框/坐标框，用于疑点直达图纸并高亮 */

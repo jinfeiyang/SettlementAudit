@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 from typing import Any
 
 import httpx
@@ -17,6 +18,27 @@ logger = logging.getLogger(__name__)
 
 # 复用 HTTP 连接，避免每次调用都重新握手（大模型服务多为 https，握手开销明显）
 _client: httpx.AsyncClient | None = None
+
+# 全局并发闸门：核查会并发请求多条疑点，网关按 QPS 限流，超过配额即 429
+_semaphore: asyncio.Semaphore | None = None
+
+
+def _get_semaphore() -> asyncio.Semaphore:
+    global _semaphore
+    if _semaphore is None:
+        _semaphore = asyncio.Semaphore(max(1, get_settings().llm_max_concurrency))
+    return _semaphore
+
+
+def _retry_delay(headers, attempt: int, base: float) -> float:
+    """优先采用网关给的 Retry-After，否则指数退避 + 抖动（最多等 30s）。"""
+    raw = (headers or {}).get("retry-after")
+    if raw:
+        try:
+            return max(0.0, min(float(raw), 30.0))
+        except (TypeError, ValueError):
+            pass
+    return min(base * (2 ** attempt) + random.uniform(0, 0.5), 30.0)
 
 # 按任务收紧输出上限：日志段只需短文本，过大 max_tokens 会显著拉长生成时间
 _TASK_MAX_TOKENS = {"ATTRIBUTION": 220, "REPORT": 420, "ALIGN": 800}
@@ -76,6 +98,10 @@ class LlmNotConfigured(RuntimeError):
     """LLM 未配置（元景/vLLM 均不可用）"""
 
 
+class LlmRateLimited(RuntimeError):
+    """模型网关限流（429），重试后仍失败"""
+
+
 def _completion_url(base_url: str) -> str:
     base = (base_url or "").rstrip("/")
     if base.endswith("/chat/completions"):
@@ -117,8 +143,18 @@ async def chat(task_type: str, prompt: str, context: dict[str, Any] | None = Non
     last_error: Exception | None = None
     for attempt in range(settings.llm_max_retries + 1):
         try:
-            client = _get_client(settings.llm_timeout_seconds)
-            response = await client.post(url, headers=headers, json=payload)
+            # 每次请求前抢闸门，等待重试期间不占并发坑位
+            async with _get_semaphore():
+                client = _get_client(settings.llm_timeout_seconds)
+                response = await client.post(url, headers=headers, json=payload)
+            if response.status_code == 429:
+                wait = _retry_delay(response.headers, attempt, settings.llm_retry_backoff_seconds)
+                logger.warning("LLM 网关限流 429（第 %s 次），%.1fs 后重试", attempt + 1, wait)
+                last_error = LlmRateLimited("大模型网关限流（429 Too Many Requests）")
+                if attempt < settings.llm_max_retries:
+                    await asyncio.sleep(wait)
+                    continue
+                raise last_error
             response.raise_for_status()
             body = response.json()
             choice = (body.get("choices") or [{}])[0]
@@ -133,12 +169,15 @@ async def chat(task_type: str, prompt: str, context: dict[str, Any] | None = Non
                 "model": body.get("model") or settings.llm_model,
                 "tokens_used": tokens,
             }
+        except LlmRateLimited:
+            raise
         except Exception as exc:  # noqa: BLE001 网关需容忍模型侧抖动
             last_error = exc
             logger.warning("LLM 调用失败（第 %s 次）: %s", attempt + 1, exc)
             if attempt < settings.llm_max_retries:
-                await asyncio.sleep(1.5 * (attempt + 1))
-    raise RuntimeError(f"LLM 调用失败：{last_error}")
+                await asyncio.sleep(settings.llm_retry_backoff_seconds * (attempt + 1))
+    # 不加重复前缀：上层（routes_llm）与 Java 侧各自只补一次上下文
+    raise RuntimeError(str(last_error) if last_error else "LLM 调用失败")
 
 
 def check_json(content: str) -> Any:

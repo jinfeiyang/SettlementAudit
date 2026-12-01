@@ -30,7 +30,6 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * 核查执行器：清单逐行核算 → 定额三级匹配 → 取费核查 → 疑点分级入库。
@@ -429,13 +428,20 @@ public class CheckRunner {
 
         // AI 关闭时只落依据，不调用模型：疑点依然带出处，可审计
         int budget = 50;
-        List<Issue> targets = aiSettingsService.isLlmAttributionEnabled()
-                ? issues.stream().limit(budget).toList() : List.of();
-        Map<Issue, Attribution> attributionMap = new java.util.IdentityHashMap<>();
+        boolean attributionOn = aiSettingsService.isLlmAttributionEnabled();
+        // 网关有 QPS 配额：按风险级别降序取前 N 条，优先为高风险疑点生成归因
+        List<Issue> targets = attributionOn
+                ? issues.stream()
+                .sorted(java.util.Comparator.comparingInt(
+                        (Issue i) -> i.getLevel() == null ? 0 : i.getLevel()).reversed())
+                .limit(budget).toList()
+                : List.of();
+        // 并发写入用 ConcurrentHashMap（IdentityHashMap 非线程安全）
+        Map<Issue, AiServiceClient.ChatOutcome> outcomeMap = new java.util.concurrent.ConcurrentHashMap<>();
         if (!targets.isEmpty()) {
-            // 专用小线程池并发调用 AI，避免串行累加延迟；用完即关，不占用核查线程池
+            // 小并发串行化：AI 服务侧还有 2 并发的全局闸门，后端只需少量并发避免排队打满连接
             java.util.concurrent.ExecutorService pool =
-                    java.util.concurrent.Executors.newFixedThreadPool(Math.min(targets.size(), 6));
+                    java.util.concurrent.Executors.newFixedThreadPool(Math.min(targets.size(), 3));
             try {
                 List<java.util.concurrent.CompletableFuture<Void>> futures = new ArrayList<>();
                 for (Issue issue : targets) {
@@ -444,12 +450,11 @@ public class CheckRunner {
                         String prompt = "请针对该造价预审疑点给出不超过 80 字的核查建议，说明应核对哪些资料与口径，不做金额判定。"
                                 + "【上下文】中已给出编号依据，请只引用真正相关的编号。"
                                 + "直接输出 JSON：{\"advice\":\"建议文字\",\"refs\":[\"E1\"]}，不要输出代码围栏。";
-                        Optional<AiServiceClient.ChatResp> resp = aiClient.chat("ATTRIBUTION", prompt, Map.of(
+                        outcomeMap.put(issue, aiClient.chatDetailed("ATTRIBUTION", prompt, Map.of(
                                 "title", issue.getTitle(),
                                 "detail", issue.getDetail() == null ? "" : issue.getDetail(),
                                 "refValue", issue.getRefValue() == null ? "" : issue.getRefValue(),
-                                "evidence", evidenceBlock));
-                        resp.ifPresent(r -> attributionMap.put(issue, parseAttribution(r.content(), r.model())));
+                                "evidence", evidenceBlock)));
                     }, pool));
                 }
                 java.util.concurrent.CompletableFuture.allOf(
@@ -461,16 +466,31 @@ public class CheckRunner {
 
         for (Issue issue : issues) {
             List<IssueEvidence> evidences = evidenceMap.get(issue);
-            Attribution attribution = attributionMap.get(issue);
-            if (attribution != null) {
+            AiServiceClient.ChatOutcome outcome = outcomeMap.get(issue);
+            if (outcome != null && outcome.ok()) {
+                Attribution attribution = parseAttribution(outcome.resp().content(), outcome.resp().model());
                 if (attribution.advice() != null && !attribution.advice().isBlank()) {
                     issue.setAiNote(TextUtil.truncate(attribution.advice(), 900));
+                    issue.setAiModel(attribution.model());
+                    evidences = markCited(evidences, attribution.refs());
+                } else {
+                    issue.setAiError("EMPTY_RESPONSE: 模型返回内容为空");
                 }
-                issue.setAiModel(attribution.model());
-                evidences = markCited(evidences, attribution.refs());
+            } else if (outcome != null) {
+                issue.setAiError(aiError(outcome.errorCode(), outcome.errorMessage()));
+            } else if (!attributionOn) {
+                issue.setAiError("AI_DISABLED: AI 归因开关未开启，开启后重新核查可生成");
+            } else {
+                issue.setAiError("BUDGET_EXCEEDED: 单次核查仅对前 " + budget + " 条疑点生成归因，本条超出上限");
             }
             issue.setAiReferences(JsonUtil.toJson(evidences));
         }
+    }
+
+    /** 失败原因统一格式「CODE: 说明」，ai_error 列宽 255，超长截断 */
+    private String aiError(String code, String message) {
+        String text = code + (message == null || message.isBlank() ? "" : ": " + message);
+        return TextUtil.truncate(text, 255);
     }
 
     /** 依据列表：清单行 + 命中定额 + 适用取费规则 + 判定口径，全部来自确定性数据 */
