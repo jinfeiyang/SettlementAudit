@@ -208,6 +208,8 @@ const emit = defineEmits<{
   (e: 'locate-boq', rowNo: number): void
   (e: 'go-boq'): void
   (e: 'focus-done'): void
+  /** 图纸关联变更：后端已同步疑点的定位图元，通知父组件刷新各 Tab 数据 */
+  (e: 'changed'): void
 }>()
 
 const tableRef = ref<{ $el: HTMLElement }>()
@@ -582,6 +584,8 @@ async function onToggleMatch(
     manualMatches.value = await boqApi.cableDrawingMatches(props.projectId)
     hitCache.clear()
     ElMessage.success(exists ? '已取消关联此页' : '已关联此页')
+    // 疑点的定位图元跟的是同一份关联，保存后通知父组件重新取数
+    emit('changed')
   } catch {
     ElMessage.error('保存关联失败')
   }
@@ -594,6 +598,7 @@ async function restoreAuto(row: FixedSegmentVO) {
     manualMatches.value = await boqApi.cableDrawingMatches(props.projectId)
     hitCache.clear()
     ElMessage.success('已恢复自动匹配')
+    emit('changed')
   } catch {
     ElMessage.error('恢复自动匹配失败')
   }

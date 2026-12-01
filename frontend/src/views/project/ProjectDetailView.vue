@@ -64,6 +64,7 @@
           @focus-done="dupFocus = undefined"
           @locate-boq="onLocate"
           @go-boq="tab = 'boq'"
+          @changed="refreshOverview"
         />
       </el-tab-pane>
       <el-tab-pane :label="`工程量清单 (${overview?.boqCount ?? 0})`" name="boq">
@@ -302,7 +303,7 @@ const figureSources = computed<DrawingSource[]>(() => {
   const seen = new Set<string>()
   const sources: DrawingSource[] = []
   for (const item of [ref, ...(ref.related ?? [])]) {
-    if (!item?.fileId || !item.bbox) {
+    if (!item?.fileId || (!item.bbox && !item.frameBBox)) {
       continue
     }
     const sourceKey = `${item.fileId}|${item.frame ?? 'x'}`
@@ -316,7 +317,7 @@ const figureSources = computed<DrawingSource[]>(() => {
       frame: item.frame ?? null,
       sheet: item.sheet ?? null,
       title: item.title ?? null,
-      bbox: item.frameBBox || item.bbox,
+      bbox: item.frameBBox ?? item.bbox ?? null,
       tableBox: null,
       tables: [],
     })

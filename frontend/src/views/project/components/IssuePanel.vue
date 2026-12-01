@@ -206,7 +206,8 @@ function figureRefOf(row: IssueVO | null | undefined): IssueFigureRef | null {
   if (!row?.figureRef) return null
   try {
     const ref = JSON.parse(row.figureRef) as IssueFigureRef
-    return ref?.fileId && ref.entityId && ref.bbox ? ref : null
+    // 人工关联只到「页」，没有精确图元框，有整页范围也能定位
+    return ref?.fileId && ref.entityId && (ref.bbox || ref.frameBBox) ? ref : null
   } catch {
     return null
   }

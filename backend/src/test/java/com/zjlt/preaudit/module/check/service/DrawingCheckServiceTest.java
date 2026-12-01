@@ -338,6 +338,47 @@ class DrawingCheckServiceTest {
 
     // ------------------------------------------------------------------
 
+    @Test
+    void 重复计费段落按图上印的端点名定位图元() {
+        Issue issue = new Issue();
+        issue.setRefType("SEGMENT_GROUP");
+        issue.setTitle("疑似重复计费：花木城地下室室分光交-2号楼2层弱电井（共 3 段）");
+        Map<String, Object> label = figureRef(TextUtil.canonicalName("2号楼2层弱电井"), "",
+                "2号楼2层弱电井", 18);
+
+        service.applyFigureRefs(List.of(label), List.of(issue), Map.of());
+
+        assertNotNull(issue.getFigureRef(), "施工光缆能关联到这一页，疑点也要能定位图元");
+        assertTrue(issue.getFigureRef().contains("2号楼2层弱电井"), issue.getFigureRef());
+    }
+
+    @Test
+    void 重复计费不认数字类短标注() {
+        Issue issue = new Issue();
+        issue.setRefType("SEGMENT_GROUP");
+        issue.setTitle("疑似重复计费：4号楼B1F弱电井-2号楼B1F弱电井（共 2 段）");
+        Map<String, Object> label = figureRef(TextUtil.canonicalName("2号楼"), "", "2号楼", 24);
+
+        service.applyFigureRefs(List.of(label), List.of(issue), Map.of());
+
+        assertNull(issue.getFigureRef(), "短标注会命中所有段落，不能拿来定位");
+    }
+
+    @Test
+    void 清单行的图元匹配不放宽到端点名() {
+        BoqItem item = materialItem(6, "罗佑宿舍1#楼光交-1#楼3F弱电井", "", "米", "100");
+        Issue issue = new Issue();
+        issue.setBoqItemId(item.getId());
+        issue.setRefType("BOQ_ROW");
+        issue.setTitle("图纸数量比清单偏小 50.0%：罗佑宿舍1#楼光交-1#楼3F弱电井");
+        Map<String, Object> label = figureRef(TextUtil.canonicalName("1#楼3F弱电井"), "",
+                "1#楼3F弱电井", 12);
+
+        service.applyFigureRefs(List.of(label), List.of(issue), Map.of(item.getId(), item));
+
+        assertNull(issue.getFigureRef(), "材料名仍按整名匹配，放宽只针对重复计费的段落名");
+    }
+
     private Map<String, Object> figureRef(String canonical, String spec, String text, int frame) {
         Map<String, Object> ref = new HashMap<>();
         ref.put("fileId", 7L);

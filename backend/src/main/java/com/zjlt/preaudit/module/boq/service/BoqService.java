@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zjlt.preaudit.common.api.PageResult;
 import com.zjlt.preaudit.common.enums.Dict;
 import com.zjlt.preaudit.common.exception.BizException;
+import com.zjlt.preaudit.common.util.JsonUtil;
 import com.zjlt.preaudit.common.util.TextUtil;
 import com.zjlt.preaudit.module.boq.dto.BoqDtos;
 import com.zjlt.preaudit.module.boq.entity.BoqDrawingEdit;
@@ -22,6 +23,7 @@ import com.zjlt.preaudit.module.boq.mapper.CableDrawingMatchMapper;
 import com.zjlt.preaudit.module.boq.mapper.BoqItemMapper;
 import com.zjlt.preaudit.module.boq.parser.BoqExcelParser;
 import com.zjlt.preaudit.module.check.dto.CheckDtos;
+import com.zjlt.preaudit.module.check.service.DrawingCheckService;
 import com.zjlt.preaudit.module.check.service.FeeCheckService;
 import com.zjlt.preaudit.module.issue.entity.Issue;
 import com.zjlt.preaudit.module.issue.mapper.IssueMapper;
@@ -44,6 +46,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -57,6 +60,9 @@ public class BoqService {
 
     /** 人工确认「该段不关联任何图纸」的哨兵图页号，用于压住按段名自动匹配的结果 */
     public static final int MANUAL_EMPTY_FRAME = -1;
+
+    /** 重复计费疑点引用的是施工光缆重复组，人工关联变更后要回写到它的图元引用 */
+    private static final String REF_SEGMENT_GROUP = "SEGMENT_GROUP";
 
     private final BoqItemMapper boqItemMapper;
     private final BoqDrawingMatchMapper drawingMatchMapper;
@@ -72,6 +78,8 @@ public class BoqService {
     private final BoqExcelParser parser;
     private final RuleService ruleService;
     private final FeeCheckService feeCheckService;
+    /** 施工光缆人工关联变更后，用它的图元匹配口径回写疑点 */
+    private final DrawingCheckService drawingCheckService;
 
     /** 从 Excel 导入清单：解析 → 标准化 → 落库 → 重置核查结论 */
     @Transactional
@@ -484,6 +492,8 @@ public class BoqService {
                 .eq(CableDrawingMatch::getProjectId, projectId)
                 .eq(CableDrawingMatch::getSegmentId, req.segmentId()));
         if (req.matches() == null || req.matches().isEmpty()) {
+            // 恢复自动匹配：疑点侧也回到核查时算出的自动页
+            syncDupIssueFigureRefs(projectId, segment);
             return;
         }
         for (BoqDtos.CableDrawingMatchReq.CableMatchItem item : req.matches()) {
@@ -515,6 +525,174 @@ public class BoqService {
             match.setBbox(writeBounds(item.bbox()));
             cableDrawingMatchMapper.insert(match);
         }
+        syncDupIssueFigureRefs(projectId, segment);
+    }
+
+    /**
+     * 施工光缆段的图纸关联变更后，同步刷新该重复组疑点的图元引用。
+     *
+     * <p>疑点上的「定位图元」读的是 issue.figure_ref，核查时按段名自动匹配写死；
+     * 人工在施工光缆里改过页后必须跟着重写，否则两处对不上（那边显示关联了第 N 张，
+     * 疑点这边还是旧的页或者干脆没有）。口径与施工光缆一致：组内有一段存在人工记录时
+     * 以人工页为准（含「人工确认不关联」的哨兵），没有人工记录的段沿用核查算出的自动页。
+     */
+    private void syncDupIssueFigureRefs(Long projectId, BoqFixedSegment edited) {
+        Integer group = edited.getDupGroup();
+        if (group == null || group <= 0) {
+            return;
+        }
+        List<Issue> issues = issueMapper.selectList(Wrappers.<Issue>lambdaQuery()
+                .eq(Issue::getProjectId, projectId)
+                .eq(Issue::getRefType, REF_SEGMENT_GROUP)
+                .eq(Issue::getRefValue, String.valueOf(group)));
+        if (issues.isEmpty()) {
+            return;
+        }
+        List<BoqFixedSegment> segments = fixedSegmentMapper.selectList(Wrappers.<BoqFixedSegment>lambdaQuery()
+                .eq(BoqFixedSegment::getProjectId, projectId)
+                .eq(BoqFixedSegment::getDupGroup, group));
+        List<Long> segmentIds = segments.stream().map(BoqFixedSegment::getId).toList();
+        List<CableDrawingMatch> matches = segmentIds.isEmpty() ? List.of()
+                : cableDrawingMatchMapper.selectList(Wrappers.<CableDrawingMatch>lambdaQuery()
+                        .eq(CableDrawingMatch::getProjectId, projectId)
+                        .in(CableDrawingMatch::getSegmentId, segmentIds));
+        Map<Long, List<CableDrawingMatch>> bySegment = matches.stream()
+                .collect(java.util.stream.Collectors.groupingBy(CableDrawingMatch::getSegmentId));
+        if (bySegment.isEmpty()) {
+            // 组内已无人工记录（恢复自动匹配）：按图纸标注重算，回到核查时的结果
+            restoreAutoFigureRefs(projectId, issues);
+            return;
+        }
+        // 该段真有人工记录（哪怕只是一条「不关联」哨兵）时，不能再回落到自动页
+        boolean editedManual = bySegment.containsKey(edited.getId());
+        List<Long> fileIds = matches.stream()
+                .map(CableDrawingMatch::getFileId)
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .toList();
+        Map<Long, ProjectFile> files = fileIds.isEmpty() ? Map.of()
+                : projectFileMapper.selectBatchIds(fileIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(ProjectFile::getId, f -> f));
+        // 刚编辑的段排最前：定位图元默认打开的就是用户刚关联的那一页
+        List<Long> order = new ArrayList<>();
+        order.add(edited.getId());
+        segments.stream().map(BoqFixedSegment::getId)
+                .filter(id -> !id.equals(edited.getId())).forEach(order::add);
+        for (Issue issue : issues) {
+            Map<String, Map<String, Object>> knownPages = new LinkedHashMap<>();
+            for (Map<String, Object> ref : pageRefsOf(issue.getFigureRef())) {
+                // entityType=FRAME 的是上一轮人工写入的整页引用，没有精确图元框，不能当已知页复用
+                if ("FRAME".equals(String.valueOf(ref.get("entityType")))) {
+                    continue;
+                }
+                knownPages.putIfAbsent(ref.get("fileId") + "|" + ref.get("frame"), ref);
+            }
+            Map<String, Map<String, Object>> pages = new LinkedHashMap<>();
+            for (Long segmentId : order) {
+                for (CableDrawingMatch match : bySegment.getOrDefault(segmentId, List.of())) {
+                    Integer frame = match.getFrame();
+                    if (match.getFileId() == null || match.getFileId() == 0
+                            || frame == null || frame == MANUAL_EMPTY_FRAME) {
+                        continue;
+                    }
+                    String key = match.getFileId() + "|" + frame;
+                    // 这一页核查时已经按段名找到了标注，就沿用它的图元框，别退化成整页
+                    pages.putIfAbsent(key, knownPages.getOrDefault(key,
+                            manualPageRef(match, files, edited.getSegmentName())));
+                }
+            }
+            if (!editedManual) {
+                // 该段没有人工记录（刚恢复自动）：沿用疑点里核查时算出的自动页
+                for (Map.Entry<String, Map<String, Object>> entry : knownPages.entrySet()) {
+                    pages.putIfAbsent(entry.getKey(), entry.getValue());
+                }
+            }
+            List<Map<String, Object>> refs = new ArrayList<>(pages.values());
+            String json = null;
+            if (!refs.isEmpty()) {
+                Map<String, Object> payload = new LinkedHashMap<>(refs.get(0));
+                if (refs.size() > 1) {
+                    payload.put("related", refs.subList(1, Math.min(refs.size(), 13)));
+                }
+                json = JsonUtil.toJson(payload);
+            }
+            issueMapper.update(null, Wrappers.<Issue>lambdaUpdate()
+                    .eq(Issue::getId, issue.getId())
+                    .set(Issue::getFigureRef, json));
+        }
+    }
+
+    /** 恢复自动匹配：清掉人工写入的整页引用，按图纸标注（段名自动匹配）重算回核查时的结果 */
+    private void restoreAutoFigureRefs(Long projectId, List<Issue> issues) {
+        Project project = projectMapper.selectById(projectId);
+        if (project == null) {
+            return;
+        }
+        for (Issue issue : issues) {
+            issue.setFigureRef(null);
+        }
+        drawingCheckService.attachFigureRefs(project, issues, Map.of());
+        for (Issue issue : issues) {
+            issueMapper.update(null, Wrappers.<Issue>lambdaUpdate()
+                    .eq(Issue::getId, issue.getId())
+                    .set(Issue::getFigureRef, issue.getFigureRef()));
+        }
+    }
+
+    /** 人工关联页 → 图元引用：只确认了「这一段画在这一页」，没有精确图元框，按整页定位 */
+    private Map<String, Object> manualPageRef(CableDrawingMatch match, Map<Long, ProjectFile> files,
+                                              String segmentName) {
+        Map<String, Object> ref = new LinkedHashMap<>();
+        ref.put("fileId", match.getFileId());
+        ProjectFile file = files.get(match.getFileId());
+        if (file != null) {
+            ref.put("fileName", file.getFileName());
+        }
+        ref.put("entityId", "FRAME-" + match.getFileId() + "-" + match.getFrame());
+        ref.put("entityType", "FRAME");
+        ref.put("frame", match.getFrame());
+        ref.put("text", segmentName == null ? "" : segmentName);
+        ref.put("canonical", TextUtil.canonicalName(segmentName));
+        ref.put("spec", "");
+        // 前端保存的就是图框范围，预览按它整页定位
+        BoqDtos.BoundsVO frameBox = parseBounds(match.getBbox());
+        if (frameBox != null) {
+            ref.put("frameBBox", frameBox);
+        }
+        return ref;
+    }
+
+    /** 疑点已有图元引用里的页（首个 + related），恢复自动匹配时沿用；返回值不带 related，避免旧候选被带进新结果 */
+    private List<Map<String, Object>> pageRefsOf(String json) {
+        if (!StringUtils.hasText(json)) {
+            return List.of();
+        }
+        try {
+            Map<String, Object> root = JsonUtil.toMap(json);
+            List<Map<String, Object>> refs = new ArrayList<>();
+            refs.add(singlePageRef(root));
+            if (root.get("related") instanceof List<?> related) {
+                for (Object item : related) {
+                    if (item instanceof Map<?, ?> map) {
+                        refs.add(singlePageRef(map));
+                    }
+                }
+            }
+            return refs;
+        } catch (RuntimeException e) {
+            log.warn("疑点图元引用不是合法 JSON，跳过：{}", json);
+            return List.of();
+        }
+    }
+
+    private Map<String, Object> singlePageRef(Map<?, ?> source) {
+        Map<String, Object> ref = new LinkedHashMap<>();
+        source.forEach((k, v) -> {
+            if (!"related".equals(String.valueOf(k))) {
+                ref.put(String.valueOf(k), v);
+            }
+        });
+        return ref;
     }
 
     private BoqDtos.BoundsVO parseBounds(String json) {

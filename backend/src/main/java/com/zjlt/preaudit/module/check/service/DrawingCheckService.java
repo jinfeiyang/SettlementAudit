@@ -85,6 +85,15 @@ public class DrawingCheckService {
     /** 光缆型号里的芯数：GYTS-48B1 / GYTA53-96B1.2 */
     private static final Pattern CORE_MODEL_PATTERN = Pattern.compile("(?i)(\\d{1,3})\\s*b\\s*\\d");
 
+    /** 重复计费疑点引用的是施工光缆段落组，段名匹配口径与施工光缆页保持一致 */
+    private static final String REF_SEGMENT_GROUP = "SEGMENT_GROUP";
+
+    /**
+     * 段名回查图纸时参与比较的最短标注长度，与前端 findSegmentDrawingHits 一致：
+     * 图纸里满屏的「1」「2」数字标注一旦参与，每段都会关联几十页。
+     */
+    private static final int SEGMENT_LABEL_MIN = 8;
+
     /** 跨图纸汇总后的一行图纸材料 */
     record DrawingMaterial(String name, String spec, String unit, BigDecimal quantity,
                            List<String> files) {
@@ -484,6 +493,7 @@ public class DrawingCheckService {
             BoqItem item = issue.getBoqItemId() == null ? null : itemById.get(issue.getBoqItemId());
             List<String> names = figureNames(issue, item);
             String issueSpec = item == null ? "" : text(item.getFeatureDesc());
+            boolean segmentGroup = REF_SEGMENT_GROUP.equals(issue.getRefType());
             Map<String, Object> best = null;
             int bestScore = 0;
             for (String name : names) {
@@ -492,7 +502,10 @@ public class DrawingCheckService {
                     continue;
                 }
                 for (Map<String, Object> ref : refs) {
-                    int score = figureScore(key, text(ref.get("canonical")));
+                    // 重复计费引用的是段落名：图上多半只印段落的某一端，按施工光缆的口径比
+                    int score = segmentGroup
+                            ? segmentFigureScore(key, text(ref.get("canonical")), ref.get("frame"))
+                            : figureScore(key, text(ref.get("canonical")));
                     // 同名不同规格（48 芯 / 24 芯）名次并列时不能随便挑一个，规格对不上直接放弃
                     if (score > 0 && !specCompatible(issueSpec, text(ref.get("spec")))) {
                         score = 0;
@@ -673,6 +686,25 @@ public class DrawingCheckService {
             return Math.min(99, 60 + Math.min(target.length(), candidate.length()) * 2);
         }
         return 0;
+    }
+
+    /**
+     * 段落名的图元打分：施工光缆段落名是「起点-终点」，图上通常只把某一端印成一条标注，
+     * 所以端点名包含在段名里就算命中——与施工光缆页 findSegmentDrawingHits 同一口径，
+     * 否则那里显示「关联第 N 张」、疑点却没有「定位图元」，两处对不上。
+     * 短标注一律不参与，「1」「2」这类数字标注会命中所有段落；图框外的文字没有页码，也不认。
+     */
+    private int segmentFigureScore(String segment, String label, Object frame) {
+        if (frame == null || label.length() < SEGMENT_LABEL_MIN) {
+            return 0;
+        }
+        if (segment.equals(label)) {
+            return 100;
+        }
+        if (segment.contains(label)) {
+            return 90;
+        }
+        return label.contains(segment) ? 85 : 0;
     }
 
     private Issue buildIssue(Long projectId, BoqItem item, int level, String ruleCode,
