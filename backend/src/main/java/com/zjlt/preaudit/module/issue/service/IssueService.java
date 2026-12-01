@@ -36,6 +36,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class IssueService {
 
+    /** 疑点指向清单行时 refValue 才是行号 */
+    private static final String REF_BOQ_ROW = "BOQ_ROW";
+
     private final IssueMapper issueMapper;
     private final BoqItemMapper boqItemMapper;
     private final ProjectMapper projectMapper;
@@ -242,9 +245,10 @@ public class IssueService {
                 .collect(Collectors.toMap(BoqItem::getId, Function.identity()));
         return issue -> {
             BoqItem item = issue.getBoqItemId() == null ? null : items.get(issue.getBoqItemId());
+            // refValue 只有清单行疑点才是行号；重复计费存的是表七重复组号，当成行号会跳到错的清单行
             Integer rowNo = item != null ? item.getRowNo()
-                    : (issue.getRefValue() != null && issue.getRefValue().matches("\\d+")
-                    ? Integer.valueOf(issue.getRefValue()) : null);
+                    : (REF_BOQ_ROW.equals(issue.getRefType()) && issue.getRefValue() != null
+                    && issue.getRefValue().matches("\\d+") ? Integer.valueOf(issue.getRefValue()) : null);
             String riskType = Dict.riskType(issue.getRuleCode(), issue.getIssueType());
             return new IssueDtos.IssueVO(issue.getId(), issue.getProjectId(),
                     projectNames.get(issue.getProjectId()), issue.getBoqItemId(), issue.getIssueType(),
@@ -256,7 +260,7 @@ public class IssueService {
                     rowNo, item == null ? null : item.getItemCode(), item == null ? null : item.getItemName(),
                     item == null ? null : item.getUnit(), item == null ? null : item.getQuantity(),
                     item == null ? null : item.getUnitPrice(), item == null ? null : item.getTotalPrice(),
-                    issue.getAiReferences());
+                    issue.getAiReferences(), issue.getFigureRef());
         };
     }
 }

@@ -21,7 +21,7 @@ public final class IssueDtos {
                           LocalDateTime reviewTime, String reviewComment,
                           Integer rowNo, String itemCode, String itemName, String unit,
                           BigDecimal quantity, BigDecimal unitPrice, BigDecimal totalPrice,
-                          String aiReferences) {
+                          String aiReferences, String figureRef) {
     }
 
     public record ReviewReq(@NotBlank(message = "复核动作不能为空") String action, String comment) {

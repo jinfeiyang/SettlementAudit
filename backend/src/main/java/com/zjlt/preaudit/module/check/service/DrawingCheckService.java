@@ -444,6 +444,237 @@ public class DrawingCheckService {
         return drawing.subtract(boq).divide(boq, 4, RoundingMode.HALF_UP);
     }
 
+    /**
+     * 核查收尾：给每条疑点补图纸图元引用。
+     *
+     * <p>优先用 AI 解析时写进 materialSummary 的 entityRefs（含 DXF handle 与文字坐标），
+     * 旧解析结果没有这些字段时退到 textLabels，并按「文件+图框+坐标」生成稳定图元 ID。
+     * 匹配不到时保持空，不影响原有清单行定位。
+     */
+    public void attachFigureRefs(Project project, List<Issue> issues, Map<Long, BoqItem> itemById) {
+        if (issues == null || issues.isEmpty()) {
+            return;
+        }
+        List<ProjectFile> files = projectFileMapper.selectList(Wrappers.<ProjectFile>lambdaQuery()
+                .eq(ProjectFile::getProjectId, project.getId())
+                .in(ProjectFile::getFileType, Dict.FILE_DWG, Dict.FILE_DXF)
+                .eq(ProjectFile::getParseStatus, Dict.PARSE_SUCCESS));
+        List<Map<String, Object>> refs = new ArrayList<>();
+        for (ProjectFile file : files) {
+            Map<String, Object> root = readParseResult(file);
+            if (root == null) {
+                continue;
+            }
+            // 图框范围按图框号查：材料表的 entityRefs 里没有图框字段，
+            // 而预览需要「整页范围」，与图纸清单用同一套 frames 数据
+            Map<Integer, Map<String, Object>> frameBoxes = frameBoxesOf(root.get("frames"));
+            collectFigureRefs(root.get("materialSummary"), file, frameBoxes, refs);
+            collectFigureRefs(root.get("textLabels"), file, frameBoxes, refs);
+        }
+        applyFigureRefs(refs, issues, itemById);
+    }
+
+    /** 按「清单行名称 / 疑点标题与明细里的材料名」给疑点挑最匹配的图元引用 */
+    void applyFigureRefs(List<Map<String, Object>> refs, List<Issue> issues,
+                         Map<Long, BoqItem> itemById) {
+        if (refs.isEmpty()) {
+            return;
+        }
+        for (Issue issue : issues) {
+            BoqItem item = issue.getBoqItemId() == null ? null : itemById.get(issue.getBoqItemId());
+            List<String> names = figureNames(issue, item);
+            String issueSpec = item == null ? "" : text(item.getFeatureDesc());
+            Map<String, Object> best = null;
+            int bestScore = 0;
+            for (String name : names) {
+                String key = TextUtil.canonicalName(name);
+                if (key.length() < 2) {
+                    continue;
+                }
+                for (Map<String, Object> ref : refs) {
+                    int score = figureScore(key, text(ref.get("canonical")));
+                    // 同名不同规格（48 芯 / 24 芯）名次并列时不能随便挑一个，规格对不上直接放弃
+                    if (score > 0 && !specCompatible(issueSpec, text(ref.get("spec")))) {
+                        score = 0;
+                    }
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = ref;
+                    }
+                }
+            }
+            if (bestScore >= 80 && best != null) {
+                Map<String, Object> payload = new LinkedHashMap<>(best);
+                List<Map<String, Object>> related = relatedFigureRefs(refs, best);
+                if (!related.isEmpty()) {
+                    payload.put("related", related);
+                }
+                issue.setFigureRef(JsonUtil.toJson(payload));
+            }
+        }
+    }
+
+    /** 同一种材料（名称+规格）在其它图页上的图元：给疑点预览提供多页候选 */
+    private List<Map<String, Object>> relatedFigureRefs(List<Map<String, Object>> refs,
+                                                        Map<String, Object> best) {
+        String materialKey = text(best.get("materialKey"));
+        if (materialKey.isBlank()) {
+            return List.of();
+        }
+        // 有规格按「名称+规格」合并；材料本身没规格时按完全相同的文字合并
+        boolean specKeyed = !materialKey.endsWith("|");
+        String bestText = text(best.get("text"));
+        Set<String> seen = new LinkedHashSet<>();
+        seen.add(text(best.get("fileId")) + "|" + text(best.get("frame")));
+        List<Map<String, Object>> related = new ArrayList<>();
+        for (Map<String, Object> ref : refs) {
+            if (ref == best) {
+                continue;
+            }
+            boolean same = specKeyed
+                    ? materialKey.equals(text(ref.get("materialKey")))
+                    : bestText.equals(text(ref.get("text")));
+            if (!same) {
+                continue;
+            }
+            if (!seen.add(text(ref.get("fileId")) + "|" + text(ref.get("frame")))) {
+                continue;
+            }
+            related.add(ref);
+            if (related.size() >= 12) {
+                break;
+            }
+        }
+        return related;
+    }
+
+    private boolean specCompatible(String want, String candidate) {
+        String a = TextUtil.normalize(want);
+        String b = TextUtil.normalize(candidate);
+        if (a.isEmpty() || b.isEmpty()) {
+            return true;
+        }
+        return a.equals(b) || a.contains(b) || b.contains(a);
+    }
+
+    @SuppressWarnings("unchecked")
+    void collectFigureRefs(Object rows, ProjectFile file, List<Map<String, Object>> out) {
+        collectFigureRefs(rows, file, Map.of(), out);
+    }
+
+    @SuppressWarnings("unchecked")
+    void collectFigureRefs(Object rows, ProjectFile file,
+                           Map<Integer, Map<String, Object>> frameBoxes,
+                           List<Map<String, Object>> out) {
+        if (!(rows instanceof List<?> list)) {
+            return;
+        }
+        for (Object raw : list) {
+            if (!(raw instanceof Map<?, ?> row)) {
+                continue;
+            }
+            String name = text(row.get("text"));
+            if (name.isBlank() && row.get("entityRefs") instanceof List<?> nested) {
+                String parentSpec = text(row.get("spec"));
+                for (Object item : nested) {
+                    if (!(item instanceof Map<?, ?> cell)) {
+                        continue;
+                    }
+                    // 旧解析结果的 entityRefs 没带规格，从材料归纳行补上，多页候选才能按规格分组
+                    Map<String, Object> copy = new LinkedHashMap<>();
+                    cell.forEach((k, v) -> copy.put(String.valueOf(k), v));
+                    if (text(copy.get("spec")).isBlank() && !parentSpec.isBlank()) {
+                        copy.put("spec", parentSpec);
+                    }
+                    collectFigureRefs(List.of(copy), file, frameBoxes, out);
+                }
+                continue;
+            }
+            if (name.isBlank()) {
+                continue;
+            }
+            String x = text(row.get("x"));
+            String y = text(row.get("y"));
+            if (x.isBlank() || y.isBlank()) {
+                continue;
+            }
+            Object box = row.get("entityBox");
+            if (!(box instanceof Map<?, ?>) && row.get("bbox") instanceof Map<?, ?>) {
+                // 旧解析结果只有图框范围：按文字坐标估一个外接框，仍可做坐标级定位
+                try {
+                    double px = Double.parseDouble(x);
+                    double py = Double.parseDouble(y);
+                    double h = Math.max(decimal(row.get("h")) == null
+                            ? 2.0 : decimal(row.get("h")).doubleValue(), 0.5);
+                    double width = Math.max(name.length() * h * 0.62, h * 2);
+                    box = Map.of("minX", px - h * 0.15, "minY", py - h * 0.15,
+                            "maxX", px + width, "maxY", py + h * 1.15);
+                } catch (RuntimeException e) {
+                    continue;
+                }
+            }
+            if (!(box instanceof Map<?, ?>)) {
+                continue;
+            }
+            String entityId = text(row.get("entityId"));
+            if (entityId.isBlank()) {
+                entityId = "TXT-" + file.getId() + "-" + text(row.get("frame"))
+                        + "-" + x + "-" + y;
+            }
+            Map<String, Object> ref = new LinkedHashMap<>();
+            ref.put("fileId", file.getId());
+            ref.put("fileName", file.getFileName());
+            ref.put("entityId", entityId);
+            Object entityType = row.get("entityType");
+            ref.put("entityType", entityType == null ? "TEXT" : text(entityType));
+            ref.put("frame", row.get("frame"));
+            ref.put("sheet", row.get("sheet"));
+            ref.put("title", row.get("title"));
+            ref.put("text", name);
+            ref.put("canonical", TextUtil.canonicalName(name));
+            String spec = text(row.get("spec"));
+            ref.put("spec", spec);
+            // 同一种材料的分组键：名称归一同物异名 + 规格归一，多页候选只取同键的图元
+            ref.put("materialKey", TextUtil.canonicalName(name) + "|" + TextUtil.normalize(spec));
+            ref.put("x", x);
+            ref.put("y", y);
+            ref.put("bbox", box);
+            Map<String, Object> frameBox = frameBoxOf(row, frameBoxes);
+            if (frameBox != null) {
+                ref.put("frameBBox", frameBox);
+            }
+            out.add(ref);
+        }
+    }
+
+    private List<String> figureNames(Issue issue, BoqItem item) {
+        List<String> names = new ArrayList<>();
+        if (item != null && item.getItemName() != null) {
+            names.add(item.getItemName());
+        }
+        String title = issue.getTitle() == null ? "" : issue.getTitle();
+        int colon = Math.max(title.lastIndexOf('：'), title.lastIndexOf(':'));
+        if (colon >= 0 && colon < title.length() - 1) {
+            names.add(title.substring(colon + 1).trim());
+        }
+        Matcher matcher = Pattern.compile("[「“\"]([^」”\"]{2,40})[」”\"]").matcher(
+                (issue.getDetail() == null ? "" : issue.getDetail()) + " " + title);
+        while (matcher.find()) {
+            names.add(matcher.group(1).trim());
+        }
+        return names;
+    }
+
+    private int figureScore(String target, String candidate) {
+        if (target.equals(candidate)) {
+            return 100;
+        }
+        if (candidate.length() >= 4 && (target.contains(candidate) || candidate.contains(target))) {
+            return Math.min(99, 60 + Math.min(target.length(), candidate.length()) * 2);
+        }
+        return 0;
+    }
+
     private Issue buildIssue(Long projectId, BoqItem item, int level, String ruleCode,
                              String title, String detail, List<String> files) {
         Issue issue = new Issue();
@@ -472,6 +703,59 @@ public class DrawingCheckService {
         List<String> distinct = new ArrayList<>(new LinkedHashSet<>(files));
         String joined = String.join("、", distinct.stream().limit(3).toList());
         return distinct.size() > 3 ? joined + " 等 " + distinct.size() + " 张" : joined;
+    }
+
+    /** 解析结果里的图框列表 → 图框号到整页范围（frames 只有 no 与四个坐标） */
+    private Map<Integer, Map<String, Object>> frameBoxesOf(Object frames) {
+        Map<Integer, Map<String, Object>> boxes = new HashMap<>();
+        if (!(frames instanceof List<?> list)) {
+            return boxes;
+        }
+        for (Object raw : list) {
+            if (!(raw instanceof Map<?, ?> frame)) {
+                continue;
+            }
+            Integer no = frameNoOf(frame.get("no"));
+            Object minX = frame.get("minX");
+            Object minY = frame.get("minY");
+            Object maxX = frame.get("maxX");
+            Object maxY = frame.get("maxY");
+            if (no == null || minX == null || minY == null || maxX == null || maxY == null) {
+                continue;
+            }
+            Map<String, Object> box = new LinkedHashMap<>();
+            box.put("minX", minX);
+            box.put("minY", minY);
+            box.put("maxX", maxX);
+            box.put("maxY", maxY);
+            boxes.put(no, box);
+        }
+        return boxes;
+    }
+
+    /**
+     * 图元所在页的整页范围：优先按图框号查 frames（图纸清单的整页定位就用它）。
+     * 查不到才退回行里自带的 bbox——textLabels 的这个字段是图框范围，
+     * 材料表 entityRefs 的却是文字框，拿它当整页范围会把预览放大成一屏一个字。
+     */
+    private Map<String, Object> frameBoxOf(Map<?, ?> row,
+                                           Map<Integer, Map<String, Object>> frameBoxes) {
+        Integer frameNo = frameNoOf(row.get("frame"));
+        Map<String, Object> box = frameNo == null ? null : frameBoxes.get(frameNo);
+        if (box != null) {
+            return box;
+        }
+        if (!(row.get("bbox") instanceof Map<?, ?> legacy)) {
+            return null;
+        }
+        Map<String, Object> converted = new LinkedHashMap<>();
+        legacy.forEach((k, v) -> converted.put(String.valueOf(k), v));
+        return converted;
+    }
+
+    private Integer frameNoOf(Object value) {
+        BigDecimal number = decimal(value);
+        return number == null ? null : number.intValue();
     }
 
     private String text(Object value) {

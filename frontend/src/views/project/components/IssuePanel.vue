@@ -67,10 +67,20 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="250" fixed="right" class-name="action-cell">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button link type="primary" @click="locate(row)">定位</el-button>
+          <el-button
+            v-if="figureRefOf(row)"
+            link
+            type="warning"
+            title="定位到图纸上的对应图元"
+            @click="locateFigure(row)"
+          >定位图元</el-button>
+          <span v-else class="action-disabled" title="图纸上未找到该材料的文字图元，无法定位">
+            <el-button link disabled>定位图元</el-button>
+          </span>
           <el-button link type="success" @click="review(row, 'CONFIRM')">确认</el-button>
           <el-button link type="danger" @click="review(row, 'REJECT')">驳回</el-button>
         </template>
@@ -149,7 +159,10 @@
         <div class="drawer-actions">
           <el-button type="success" @click="review(current, 'CONFIRM')">确认疑点</el-button>
           <el-button type="danger" @click="review(current, 'REJECT')">驳回疑点</el-button>
-          <el-button @click="locate(current)">回溯定位清单行</el-button>
+          <el-button @click="locate(current)">
+            {{ current.refType === 'SEGMENT_GROUP' ? '回溯定位施工光缆' : '回溯定位清单行' }}
+          </el-button>
+          <el-button v-if="figureRefOf(current)" type="warning" @click="locateFigure(current)">定位图元</el-button>
         </div>
       </template>
     </el-dialog>
@@ -160,7 +173,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type TableInstance } from 'element-plus'
-import { issueApi, type IssueVO } from '@/api'
+import { issueApi, type IssueFigureRef, type IssueVO } from '@/api'
 import { levelTag, money } from '@/utils/format'
 import { useTableHeight } from '@/utils/useTableHeight'
 
@@ -171,7 +184,29 @@ const props = defineProps<{
   /** 从核查概览卡片跳转过来的筛选条件 */
   filter?: { level?: number; reviewStatus?: string }
 }>()
-const emit = defineEmits<{ (e: 'locate', rowNo?: number): void; (e: 'changed'): void }>()
+const emit = defineEmits<{
+  (e: 'locate', rowNo?: number): void
+  (e: 'locate-dup', group: number): void
+  (e: 'locate-figure', figure: IssueFigureRef): void
+  (e: 'changed'): void
+}>()
+
+function figureRefOf(row: IssueVO | null | undefined): IssueFigureRef | null {
+  if (!row?.figureRef) return null
+  try {
+    const ref = JSON.parse(row.figureRef) as IssueFigureRef
+    return ref?.fileId && ref.entityId && ref.bbox ? ref : null
+  } catch {
+    return null
+  }
+}
+
+function locateFigure(row: IssueVO) {
+  const ref = figureRefOf(row)
+  if (!ref) return
+  detailVisible.value = false
+  emit('locate-figure', ref)
+}
 
 const typeOptions: Record<string, string> = {
   QUOTA_MISMATCH: '定额套用',
@@ -304,6 +339,17 @@ function openDetail(row: IssueVO) {
 }
 
 function locate(row: IssueVO) {
+  // 重复计费来自表七逐段明细，refValue 是重复组号：应回施工光缆并展开该组，不能当清单行号
+  if (row.refType === 'SEGMENT_GROUP') {
+    const group = Number(row.refValue)
+    if (!group) {
+      ElMessage.warning('该疑点没有记录重复组号')
+      return
+    }
+    detailVisible.value = false
+    emit('locate-dup', group)
+    return
+  }
   // 项目级疑点（如混合计价取费口径提示）没有对应清单行，跳过去也只会看到一张无关清单
   if (!row.rowNo) {
     ElMessage.warning('该疑点是项目级问题，没有对应的清单行')
@@ -430,5 +476,19 @@ h4 {
 }
 :deep(.wrap-cell .cell) {
   padding: 6px 10px;
+}
+/* 操作列固定一行展示：按钮不换行，间距由 gap 控制，避免加一个「定位图元」就折成两行 */
+:deep(.action-cell .cell) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+:deep(.action-cell .el-button + .el-button) {
+  margin-left: 0;
+}
+.action-disabled {
+  display: inline-flex;
 }
 </style>

@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS issue (
   ai_note TEXT COMMENT 'LLM 归因解释（仅建议，不写入金额/结论）',
   ai_model VARCHAR(64) COMMENT '生成 ai_note 的模型标识',
   ai_references TEXT COMMENT '归因依据 JSON（清单行/定额/取费规则/判定口径）',
+  figure_ref TEXT COMMENT '图纸图元引用 JSON（文件/图元ID/图框/坐标框）',
   review_status VARCHAR(32) NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/CONFIRMED/REJECTED',
   reviewer_id BIGINT,
   review_time DATETIME,
@@ -315,6 +316,8 @@ CREATE TABLE IF NOT EXISTS manual_conclusion (
 -- 项目编号不唯一（同一项目编号下可有多张订单）：
 -- ALTER TABLE proj_project DROP INDEX uk_project_no, ADD INDEX idx_project_no (project_no);
 -- ALTER TABLE boq_item ADD COLUMN item_type VARCHAR(32) AFTER row_no, ADD COLUMN source_sheet VARCHAR(64) AFTER item_type;
+-- 疑点图元级回溯：已有库补列
+-- ALTER TABLE issue ADD COLUMN figure_ref TEXT COMMENT '图纸图元引用 JSON（文件/图元ID/图框/坐标框）' AFTER ai_references;
 
 -- ------------------------------------------------------------
 -- 意见反馈：用户上报问题并附截图，项目经理可回复处理

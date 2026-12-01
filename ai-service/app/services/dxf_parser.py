@@ -666,17 +666,18 @@ def _clean_cell_text(text: str) -> str:
     return re.sub(r"[ \t]+", " ", text.replace("\\\\", "\\")).strip()
 
 
-def _layout_texts(layout) -> list[tuple[float, float, float, str]]:
-    """取布局里的文字、定位点与字高（居中对齐用对齐点，其余用插入点）。"""
-    items: list[tuple[float, float, float, str]] = []
+def _layout_texts_ex(layout) -> list[tuple[float, float, float, str, str | None]]:
+    """取布局里的文字、定位点、字高和 DXF handle（居中对齐用对齐点）。"""
+    items: list[tuple[float, float, float, str, str | None]] = []
     for entity in layout:
         etype = entity.dxftype()
         try:
+            handle = str(getattr(entity.dxf, "handle", "") or "") or None
             if etype == "MTEXT":
                 text = _clean_cell_text(entity.plain_text() or "")
                 if text:
                     height = entity.dxf.get("char_height", 1) or 1
-                    items.append((entity.dxf.insert.x, entity.dxf.insert.y, height, text))
+                    items.append((entity.dxf.insert.x, entity.dxf.insert.y, height, text, handle))
             elif etype == "TEXT":
                 text = _clean_cell_text(entity.dxf.text or "")
                 if not text:
@@ -687,10 +688,15 @@ def _layout_texts(layout) -> list[tuple[float, float, float, str]]:
                 else:
                     point = entity.dxf.insert
                 height = entity.dxf.get("height", 1) or 1
-                items.append((point.x, point.y, height, text))
+                items.append((point.x, point.y, height, text, handle))
         except Exception:  # noqa: BLE001
             continue
     return items
+
+
+def _layout_texts(layout) -> list[tuple[float, float, float, str]]:
+    """兼容旧调用：不返回 handle。"""
+    return [(x, y, h, text) for x, y, h, text, _ in _layout_texts_ex(layout)]
 
 
 def _table_texts(layout) -> list[tuple[float, float, str]]:
@@ -925,12 +931,18 @@ def _text_tables(entries) -> list[dict[str, Any]]:
     行容差按字高取（表格行距通常是字高的 2~3 倍），不能按全图行距中位数：
     图里密排的标注会把中位数压到很小，表格的相邻行会被并成一行。
     """
-    heights = [height for _, _, height, _ in entries if height and height > 0]
+    normalized: list[tuple[float, float, float, str, str | None]] = []
+    for x, y, h, text, *rest in entries:
+        normalized.append((x, y, h, text, rest[0] if rest else None))
+    entries = normalized
+    heights = [height for _, _, height, _, _ in entries if height and height > 0]
     row_tol = max(statistics.median(heights) * _ROW_TOL_RATIO, 1e-6) if heights else 1.0
-    rows = _cluster_rows([(x, y, text) for x, y, _, text in entries], row_tol)
-    # 每个文字的字高：前端要按它把材料名称标红，聚行时已经把字高丢了，这里按插入点反查
+    rows = _cluster_rows([(x, y, text) for x, y, _, text, _ in entries], row_tol)
+    # 每个文字的字高与 handle：前端要按它把材料名称标红、按 handle 定位图元，聚行时已经把字高丢了，这里按插入点反查
     height_of = {(round(x, 6), round(y, 6)): height
-                 for x, y, height, _ in entries if height and height > 0}
+                 for x, y, height, _, _ in entries if height and height > 0}
+    handle_of = {(round(x, 6), round(y, 6)): handle
+                 for x, y, _, _, handle in entries if handle}
     default_height = statistics.median(heights) if heights else 2.0
 
     tables: list[dict[str, Any]] = []
@@ -959,7 +971,9 @@ def _text_tables(entries) -> list[dict[str, Any]]:
                 used: list[tuple[float, float]] = [(x, y) for x, y, _ in sub]
                 # 单元格文字坐标：前端按「材料名称」匹配到这里，在图纸上把该名称标红
                 table_cells: list[dict[str, Any]] = [
-                    _cell_meta(x, y, text, height_of, default_height) for x, y, text in sub
+                    _cell_meta(x, y, text, height_of, default_height,
+                               handle_of.get((round(x, 6), round(y, 6))))
+                    for x, y, text in sub
                 ]
                 pitches: list[float] = []
                 prev_y = sub[0][1]
@@ -992,7 +1006,9 @@ def _text_tables(entries) -> list[dict[str, Any]]:
                     body_cells.append(cells)
                     used.extend((x, y) for x, y, _ in cells)
                     table_cells.extend(
-                        _cell_meta(x, y, text, height_of, default_height) for x, y, text in cells
+                        _cell_meta(x, y, text, height_of, default_height,
+                                   handle_of.get((round(x, 6), round(y, 6))))
+                        for x, y, text in cells
                     )
                     if gap > 1e-6:
                         pitches.append(gap)
@@ -1026,11 +1042,20 @@ def _text_tables(entries) -> list[dict[str, Any]]:
     return tables
 
 
-def _cell_meta(x: float, y: float, text: str, height_of: dict, default_height: float
-               ) -> dict[str, Any]:
-    """单元格文字 + 插入点 + 字高，供前端在图纸上定位并标红材料名称。"""
+def _text_entity_box(x: float, y: float, text: str, height: float) -> dict[str, float]:
+    """按文字插入点、字高和长度估算单个文字图元的外接框。"""
+    h = max(float(height or 2.0), 0.5)
+    width = max(len(text or "") * h * 0.62, h * 2)
+    return {"minX": round(x - h * 0.15, 3), "minY": round(y - h * 0.15, 3),
+            "maxX": round(x + width, 3), "maxY": round(y + h * 1.15, 3)}
+
+
+def _cell_meta(x: float, y: float, text: str, height_of: dict, default_height: float,
+               handle: str | None = None) -> dict[str, Any]:
+    """单元格文字 + 插入点 + 字高 + DXF handle，供前端在图纸上定位并标红材料名称。"""
     height = height_of.get((round(x, 6), round(y, 6))) or default_height
-    return {"text": text, "x": round(x, 3), "y": round(y, 3), "h": round(height, 3)}
+    return {"text": text, "x": round(x, 3), "y": round(y, 3), "h": round(height, 3),
+            "entityId": handle}
 
 
 def _text_box(points, heights) -> dict[str, float]:
@@ -1051,8 +1076,8 @@ def _text_box(points, heights) -> dict[str, float]:
 
 def _build_table(block) -> dict[str, Any] | None:
     """还原单个表格块的列名与数据行。"""
-    layouts = _layout_texts(block)
-    items = [(x, y, text) for x, y, _, text in layouts]
+    layouts = _layout_texts_ex(block)
+    items = [(x, y, text) for x, y, _, text, _ in layouts]
     if not items:
         return None
     xs, ys = _table_grid(block)
@@ -1083,8 +1108,9 @@ def _build_table(block) -> dict[str, Any] | None:
         "columns": columns,
         "rows": [[cell.strip() for cell in row] for row in body[:_TABLE_MAX_ROWS]],
         # 块内坐标：引用到模型空间时在 _tables_from_blocks 里按块引用矩阵换算
-        "cells": [{"text": text, "x": round(x, 3), "y": round(y, 3), "h": round(height or 2.0, 3)}
-                  for x, y, height, text in layouts[:_CELL_META_LIMIT]],
+        "cells": [{"text": text, "x": round(x, 3), "y": round(y, 3),
+                   "h": round(height or 2.0, 3), "entityId": handle}
+                  for x, y, height, text, handle in layouts[:_CELL_META_LIMIT]],
     }
 
 
@@ -1631,6 +1657,41 @@ def summarize_materials(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def attach_entity_refs(summary: list[dict[str, Any]], labels: list[dict[str, Any]]) -> None:
+    """给材料归纳行挂上可回溯的文字图元引用（handle 优先，坐标兜底）。"""
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for label in labels:
+        key = canonical_material_name(label.get("text") or "")
+        if not key:
+            continue
+        by_name.setdefault(key, []).append(label)
+    for item in summary:
+        key = canonical_material_name(item.get("name") or "")
+        # 同名不同规格（48 芯 / 24 芯）共用同一个名称键，只按名称取会把两种光缆的页混在一起：
+        # 材料归纳行记了自己出现在哪几张材料表，按表号收窄就能落到该规格真正出现的那几页。
+        tables = set(item.get("tables") or [])
+        candidates = [label for label in by_name.get(key, []) if label.get("table") in tables] \
+            if tables else []
+        if not candidates:
+            candidates = by_name.get(key, [])
+        refs: list[dict[str, Any]] = []
+        for label in candidates[:6]:
+            refs.append({
+                "entityId": label.get("entityId")
+                or f"TEXT-{label.get('frame') or 'X'}-{label['x']}-{label['y']}",
+                "entityType": "TEXT",
+                "text": label["text"],
+                "x": label["x"],
+                "y": label["y"],
+                "frame": label.get("frame"),
+                "sheet": label.get("sheet"),
+                "title": label.get("title"),
+                "spec": item.get("spec") or "",
+                "bbox": label.get("entityBox") or label.get("bbox"),
+            })
+        item["entityRefs"] = refs
+
+
 def _tables_from_blocks(doc) -> list[dict[str, Any]]:
     """画法一：ACAD_TABLE（AutoCAD 表格对象）。
 
@@ -1690,6 +1751,7 @@ def _transform_cells(cells: list[dict[str, Any]] | None, insert) -> list[dict[st
             "x": round(point.x, 3),
             "y": round(point.y, 3),
             "h": round(cell["h"] * scale, 3),
+            "entityId": cell.get("entityId"),
         })
     return result
 
@@ -1972,7 +2034,8 @@ def parse_dxf_bytes(data: bytes, filename: str, sample_limit: int = 300,
     total_entities = 0
     total_length = 0.0
 
-    def collect_text(raw: str, layer: str, x: float = 0.0, y: float = 0.0) -> None:
+    def collect_text(raw: str, layer: str, x: float = 0.0, y: float = 0.0,
+                     entity_id: str | None = None, height: float | None = None) -> None:
         """收集标注文本：既进 annotations 明细，也尝试当段长解析（MTEXT 会先按 \P 拆行）"""
         for part in (raw or "").replace("\\P", "\n").replace("\\p", "\n").split("\n"):
             clean = clean_annotation(part)
@@ -1982,7 +2045,8 @@ def parse_dxf_bytes(data: bytes, filename: str, sample_limit: int = 300,
                 annotations.append(clean)
             if len(text_labels) < text_label_limit:
                 text_labels.append({"text": clean[:200], "x": round(x, 3), "y": round(y, 3),
-                                    "layer": layer})
+                                    "layer": layer, "entityId": entity_id,
+                                    "h": round(float(height or 2.0), 3)})
             segments, totals = parse_length_labels(clean)
             # 汇总标注（「光缆N+余线M」「(槽)N(扎)M…」）里的整数是长度不是表格序号，
             # 打标记让 _filter_table_numbers 别把 4、12、3、13 这种当成连号剔掉。
@@ -2035,7 +2099,9 @@ def parse_dxf_bytes(data: bytes, filename: str, sample_limit: int = 300,
             for attrib in getattr(entity, "attribs", []):
                 try:
                     point = attrib.dxf.insert
-                    collect_text(attrib.dxf.text, layer, float(point.x), float(point.y))
+                    collect_text(attrib.dxf.text, layer, float(point.x), float(point.y),
+                                 str(getattr(attrib.dxf, "handle", "") or "") or None,
+                                 attrib.dxf.get("height", 2))
                 except Exception:  # noqa: BLE001
                     collect_text(getattr(attrib.dxf, "text", ""), layer)
         elif etype in ("TEXT", "MTEXT"):
@@ -2045,7 +2111,12 @@ def parse_dxf_bytes(data: bytes, filename: str, sample_limit: int = 300,
                 position = (float(point.x), float(point.y))
             except Exception:  # noqa: BLE001
                 position = (0.0, 0.0)
-            collect_text(text, layer, position[0], position[1])
+            try:
+                height = entity.dxf.get("height" if etype == "TEXT" else "char_height", 2)
+            except Exception:  # noqa: BLE001 某些实体属性名随版本变化，字高退化为默认值
+                height = 2
+            collect_text(text, layer, position[0], position[1],
+                         str(getattr(entity.dxf, "handle", "") or "") or None, height)
         elif len(entities_sample) < sample_limit:
             entities_sample.append({"id": entity.dxf.handle, "type": etype, "layer": layer})
 
@@ -2082,7 +2153,10 @@ def parse_dxf_bytes(data: bytes, filename: str, sample_limit: int = 300,
                 continue
             seen_labels.add(key)
             text_labels.append({"text": text, "x": x, "y": y,
-                                "layer": table.get("block") or "材料表"})
+                                "layer": table.get("block") or "材料表",
+                                "entityId": cell.get("entityId"),
+                                "table": table.get("table"),
+                                "h": cell.get("h", 2)})
 
     # 给文字标注补上图框/张号/图名和该页范围：施工光缆段落名据此回查「画在哪一页」并跳转定位。
     frames_by_no = {frame["no"]: frame for frame in frames}
@@ -2095,12 +2169,17 @@ def parse_dxf_bytes(data: bytes, filename: str, sample_limit: int = 300,
             "x": label["x"],
             "y": label["y"],
             "layer": label["layer"],
+            "entityId": label.get("entityId"),
+            "table": label.get("table"),
+            "h": label.get("h", 2),
             "frame": frame_no,
             "sheet": frame.get("sheet") if frame else None,
             "title": frame.get("title") if frame else None,
             "bbox": ({"minX": round(frame["minX"], 3), "minY": round(frame["minY"], 3),
                       "maxX": round(frame["maxX"], 3), "maxY": round(frame["maxY"], 3)}
                      if frame else None),
+            "entityBox": _text_entity_box(label["x"], label["y"], label["text"],
+                                          label.get("h", 2)),
         })
 
     # 标注段长合计：图纸没画线缆图层时的长度来源（标注一般直接写米）。
@@ -2142,6 +2221,7 @@ def parse_dxf_bytes(data: bytes, filename: str, sample_limit: int = 300,
     }
 
     material_summary = summarize_materials(materials)
+    attach_entity_refs(material_summary, text_label_output)
     material_items = sum(len(table["rows"]) for table in materials)
     # 记录每种画法各抽出多少张表，出问题时能一眼看出是"没这张表"还是"这种画法没覆盖"
     table_sources = [{"key": key, "label": label, "count": table_hits.get(key, 0)}

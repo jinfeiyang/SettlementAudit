@@ -165,6 +165,33 @@ export interface MaterialEditVO {
   quantity?: number | null
 }
 
+export interface DxfBounds {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+/** 疑点图元引用：DXF handle + 模型空间坐标框，用于疑点直达图纸并高亮 */
+export interface IssueFigureRef {
+  fileId: number
+  fileName?: string
+  entityId: string
+  entityType?: string
+  frame?: number | null
+  sheet?: string | null
+  title?: string | null
+  text?: string
+  /** 材料规格（图纸材料归纳行上的规格） */
+  spec?: string
+  x?: number | string
+  y?: number | string
+  bbox?: DxfBounds | null
+  frameBBox?: DxfBounds | null
+  /** 同一材料在其它图页上的图元，供疑点预览切换多页 */
+  related?: IssueFigureRef[]
+}
+
 export interface IssueVO {
   id: number
   projectId: number
@@ -186,6 +213,8 @@ export interface IssueVO {
   aiModel?: string
   /** 归因依据 JSON：清单行/定额子目/取费规则/判定口径 */
   aiReferences?: string
+  /** 图元引用 JSON：文件/图元ID/图框/坐标框，疑点直达图纸高亮 */
+  figureRef?: string
   reviewStatus: string
   reviewStatusName: string
   reviewTime?: string

@@ -1,10 +1,13 @@
 package com.zjlt.preaudit.module.check.service;
 
 import com.zjlt.preaudit.common.enums.Dict;
+import com.zjlt.preaudit.common.util.JsonUtil;
+import com.zjlt.preaudit.common.util.TextUtil;
 import com.zjlt.preaudit.module.boq.entity.BoqDrawingMatch;
 import com.zjlt.preaudit.module.boq.entity.BoqItem;
 import com.zjlt.preaudit.module.check.service.DrawingCheckService.DrawingMaterial;
 import com.zjlt.preaudit.module.issue.entity.Issue;
+import com.zjlt.preaudit.module.project.entity.ProjectFile;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -14,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -205,7 +210,150 @@ class DrawingCheckServiceTest {
         assertEquals(4L, issues.get(0).getBoqItemId());
     }
 
+    @Test
+    void 疑点按清单行名称关联到图纸图元() {
+        BoqItem item = materialItem(3, "光缆接头盒", "48芯", "个", "100");
+        Issue issue = service.evaluate(1L, List.of(item),
+                Map.of("k", material("光缆接头盒", "48芯", "个", "94.6")), List.of("A.dwg")).get(0);
+        Map<String, Object> ref = new HashMap<>();
+        ref.put("entityId", "2F1A");
+        ref.put("canonical", TextUtil.canonicalName("光缆接头盒"));
+        ref.put("bbox", Map.of("minX", 10, "minY", 20, "maxX", 30, "maxY", 24));
+
+        service.applyFigureRefs(List.of(ref), List.of(issue), Map.of(item.getId(), item));
+
+        assertNotNull(issue.getFigureRef(), "材料名一致时必须挂上图元引用");
+        assertTrue(issue.getFigureRef().contains("2F1A"), issue.getFigureRef());
+    }
+
+    @Test
+    void 同名不同规格的图元按规格选对() {
+        BoqItem item = materialItem(4, "普通层绞式通信光缆", "GYTS-24B1", "米", "1000");
+        Issue issue = service.evaluate(1L, List.of(item),
+                Map.of("k", material("普通层绞式通信光缆", "GYTS-24B1", "米", "900")), List.of("A.dwg")).get(0);
+        String canonical = TextUtil.canonicalName("普通层绞式通信光缆");
+        Map<String, Object> wrong = figureRef(canonical, "GYTS-48B1", "48芯页", 6);
+        Map<String, Object> right = figureRef(canonical, "GYTS-24B1", "24芯页", 9);
+
+        service.applyFigureRefs(List.of(wrong, right), List.of(issue), Map.of(item.getId(), item));
+
+        assertNotNull(issue.getFigureRef());
+        assertTrue(issue.getFigureRef().contains("24芯页"), issue.getFigureRef());
+        assertTrue(!issue.getFigureRef().contains("48芯页"), "规格对不上的页不能选中");
+    }
+
+    @Test
+    void 同材料多页时把其它页作为多页候选带出() {
+        BoqItem item = materialItem(3, "光缆接头盒", "48芯", "个", "100");
+        Issue issue = service.evaluate(1L, List.of(item),
+                Map.of("k", material("光缆接头盒", "48芯", "个", "94.6")), List.of("A.dwg")).get(0);
+        String canonical = TextUtil.canonicalName("光缆接头盒");
+        Map<String, Object> first = figureRef(canonical, "48芯", "第6页", 6);
+        Map<String, Object> second = figureRef(canonical, "48芯", "第9页", 9);
+
+        service.applyFigureRefs(List.of(first, second), List.of(issue), Map.of(item.getId(), item));
+
+        Map<String, Object> payload = JsonUtil.toMap(issue.getFigureRef());
+        assertEquals("第6页", payload.get("text"));
+        assertTrue(payload.get("related") instanceof List<?> list && list.size() == 1,
+                "同材料其它页应作为多页候选带出：" + issue.getFigureRef());
+    }
+
+    @Test
+    void 材料名称对不上时不写图元引用() {
+        BoqItem item = materialItem(5, "光缆接头盒", "48芯", "个", "3");
+        Issue issue = service.evaluate(1L, List.of(item),
+                Map.of("k", material("光缆接头盒", "48芯", "个", "10")), List.of("A.dwg")).get(0);
+        Map<String, Object> ref = new HashMap<>();
+        ref.put("entityId", "9C3D");
+        ref.put("canonical", TextUtil.canonicalName("光缆交接箱"));
+
+        service.applyFigureRefs(List.of(ref), List.of(issue), Map.of(item.getId(), item));
+
+        assertNull(issue.getFigureRef(), "名称对不上宁可不定位，也不能指到别的图元");
+    }
+
+    @Test
+    void 新解析结果的材料图元引用带图元ID与坐标框() {
+        ProjectFile file = new ProjectFile();
+        file.setId(7L);
+        file.setFileName("A.dwg");
+        Map<String, Object> root = JsonUtil.toMap("""
+                {"materialSummary":[{"name":"光缆接头盒","quantity":10,"entityRefs":[
+                  {"entityId":"2F1A","entityType":"TEXT","text":"光缆接头盒","x":1.5,"y":2.5,
+                   "frame":3,"sheet":"S3","title":"材料表",
+                   "bbox":{"minX":1.2,"minY":2.3,"maxX":6.8,"maxY":4.1}}]}]}
+                """);
+        List<Map<String, Object>> refs = new ArrayList<>();
+
+        service.collectFigureRefs(root.get("materialSummary"), file, refs);
+
+        assertEquals(1, refs.size());
+        assertEquals(7L, refs.get(0).get("fileId"));
+        assertEquals("2F1A", refs.get(0).get("entityId"));
+        assertEquals(TextUtil.canonicalName("光缆接头盒"), refs.get(0).get("canonical"));
+    }
+
+    @Test
+    void 旧解析结果没有图元ID时按图框与坐标生成稳定ID() {
+        ProjectFile file = new ProjectFile();
+        file.setId(7L);
+        file.setFileName("A.dwg");
+        Map<String, Object> root = JsonUtil.toMap("""
+                {"textLabels":[{"text":"光缆接头盒","x":1.5,"y":2.5,"layer":"材料表","frame":3,
+                  "bbox":{"minX":0,"minY":0,"maxX":100,"maxY":50}}]}
+                """);
+        List<Map<String, Object>> refs = new ArrayList<>();
+
+        service.collectFigureRefs(root.get("textLabels"), file, refs);
+
+        assertEquals(1, refs.size());
+        assertEquals("TXT-7-3-1.5-2.5", refs.get(0).get("entityId"));
+        assertNotNull(refs.get(0).get("bbox"), "没有图元坐标框时按文字坐标估一个");
+        assertNotNull(refs.get(0).get("frameBBox"), "图框范围保留给整页标红用");
+    }
+
+    @Test
+    void 材料表图元的整页范围取图框而不是文字框() {
+        ProjectFile file = new ProjectFile();
+        file.setId(7L);
+        file.setFileName("A.dwg");
+        Map<String, Object> root = JsonUtil.toMap("""
+                {"materialSummary":[{"name":"光缆接头盒","quantity":10,"entityRefs":[
+                  {"entityId":"2F1A","text":"光缆接头盒","x":1.5,"y":2.5,"frame":3,
+                   "bbox":{"minX":1.2,"minY":2.3,"maxX":6.8,"maxY":4.1}}]}]}
+                """);
+        // frames 是解析结果里的图框列表，与图纸清单位置用同一套范围
+        Map<Integer, Map<String, Object>> frameBoxes = Map.of(3,
+                Map.of("minX", 0, "minY", 0, "maxX", 100, "maxY", 50));
+        List<Map<String, Object>> refs = new ArrayList<>();
+
+        service.collectFigureRefs(root.get("materialSummary"), file, frameBoxes, refs);
+
+        assertEquals(1, refs.size());
+        assertEquals(Map.of("minX", 0, "minY", 0, "maxX", 100, "maxY", 50),
+                refs.get(0).get("frameBBox"),
+                "材料表 entityRefs 的 bbox 是文字框，不能当整页范围");
+    }
+
     // ------------------------------------------------------------------
+
+    private Map<String, Object> figureRef(String canonical, String spec, String text, int frame) {
+        Map<String, Object> ref = new HashMap<>();
+        ref.put("fileId", 7L);
+        ref.put("fileName", "A.dwg");
+        ref.put("entityId", "E" + frame);
+        ref.put("entityType", "TEXT");
+        ref.put("text", text);
+        ref.put("canonical", canonical);
+        ref.put("spec", spec);
+        ref.put("materialKey", canonical + "|" + TextUtil.normalize(spec));
+        ref.put("frame", frame);
+        ref.put("x", "1.5");
+        ref.put("y", "2.5");
+        ref.put("bbox", Map.of("minX", 1, "minY", 2, "maxX", 3, "maxY", 4));
+        return ref;
+    }
 
     private BoqItem materialItem(int rowNo, String name, String spec, String unit, String qty) {
         BoqItem item = new BoqItem();

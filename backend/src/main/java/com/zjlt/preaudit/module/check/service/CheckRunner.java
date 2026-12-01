@@ -161,6 +161,7 @@ public class CheckRunner {
                 .filter(x -> x.getId() != null)
                 .collect(java.util.stream.Collectors.toMap(BoqItem::getId, x -> x, (a, b) -> a));
         enrichWithAi(issues, itemById, quotas, fees);
+        drawingCheckService.attachFigureRefs(project, issues, itemById);
         issues.forEach(issueMapper::insert);
 
         int high = (int) issues.stream().filter(x -> x.getLevel() == Dict.LEVEL_HIGH).count();

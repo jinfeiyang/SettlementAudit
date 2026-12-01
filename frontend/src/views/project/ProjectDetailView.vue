@@ -59,7 +59,9 @@
         <ConstructionCablePanel
           :project-id="numberId"
           :refresh-key="dataVersion"
+          :focus-dup-group="dupFocus"
           @count="cableCount = $event"
+          @focus-done="dupFocus = undefined"
           @locate-boq="onLocate"
           @go-boq="tab = 'boq'"
         />
@@ -99,6 +101,8 @@
           :refresh-key="dataVersion"
           :filter="issueFilter"
           @locate="onLocate"
+          @locate-dup="onLocateDup"
+          @locate-figure="onLocateFigure"
           @changed="refreshOverview"
         />
       </el-tab-pane>
@@ -106,14 +110,32 @@
         <ReportPanel :project-id="numberId" :refresh-key="dataVersion" @changed="refreshOverview" />
       </el-tab-pane>
     </el-tabs>
+
+    <!-- 疑点图元定位：复用图纸清单的预览（多页候选、材料规格、关联页），图元框只用于精确定位 -->
+    <DrawingJump
+      v-if="figureFocus && figureSources.length"
+      :key="figureSeq"
+      hide-trigger
+      open-on-mount
+      title-prefix="疑点图元定位"
+      :sources="figureSources"
+      :anchor="figureAnchor"
+      :entity-id="figureFocus.entityId"
+      :entity-bounds="figureFocus.bbox"
+      :material="figureFocus.text || ''"
+      :spec="figureFocus.spec || ''"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { checkApi, projectApi, reportApi, taskApi, type Overview, type ProjectVO } from '@/api'
+import {
+  checkApi, projectApi, reportApi, taskApi,
+  type IssueFigureRef, type Overview, type ProjectVO,
+} from '@/api'
 import { datetime, money, statusTag } from '@/utils/format'
 import OverviewPanel from './components/OverviewPanel.vue'
 import FilePanel from './components/FilePanel.vue'
@@ -123,6 +145,8 @@ import DrawingBoqPanel from './components/DrawingBoqPanel.vue'
 import ManualConclusionPanel from './components/ManualConclusionPanel.vue'
 import IssuePanel from './components/IssuePanel.vue'
 import ReportPanel from './components/ReportPanel.vue'
+import DrawingJump from './components/DrawingJump.vue'
+import type { DrawingSource } from './components/drawingCompare'
 
 const route = useRoute()
 const router = useRouter()
@@ -242,6 +266,17 @@ function onLocateDrawing(key: string) {
   tab.value = 'drawing-boq'
 }
 
+/** 重复计费 → 施工光缆：切到对应页签并展开该重复组 */
+const dupFocus = ref<number>()
+
+function onLocateDup(group: number) {
+  dupFocus.value = undefined
+  tab.value = 'construction-cable'
+  nextTick(() => {
+    dupFocus.value = group
+  })
+}
+
 function onLocate(rowNo?: number) {
   // 先清空再设置：连续定位同一行时，值不变 watch 不会触发，滚动/闪烁就不会重来
   highlightRow.value = undefined
@@ -249,6 +284,54 @@ function onLocate(rowNo?: number) {
   nextTick(() => {
     highlightRow.value = rowNo
   })
+}
+
+const figureFocus = ref<IssueFigureRef>()
+/** 每次定位自增，作为 DrawingJump 的 key：重复点同一条疑点也能重新打开并定位 */
+const figureSeq = ref(0)
+
+/**
+ * 疑点图元 → 图纸清单同款多页候选：首选图元所在页排最前，其余同材料页来自 related。
+ * 图框范围用于整页标红，图元框留给查看器做精确落点。
+ */
+const figureSources = computed<DrawingSource[]>(() => {
+  const ref = figureFocus.value
+  if (!ref) {
+    return []
+  }
+  const seen = new Set<string>()
+  const sources: DrawingSource[] = []
+  for (const item of [ref, ...(ref.related ?? [])]) {
+    if (!item?.fileId || !item.bbox) {
+      continue
+    }
+    const sourceKey = `${item.fileId}|${item.frame ?? 'x'}`
+    if (seen.has(sourceKey)) {
+      continue
+    }
+    seen.add(sourceKey)
+    sources.push({
+      fileId: item.fileId,
+      fileName: item.fileName || '图纸',
+      frame: item.frame ?? null,
+      sheet: item.sheet ?? null,
+      title: item.title ?? null,
+      bbox: item.frameBBox || item.bbox,
+      tableBox: null,
+      tables: [],
+    })
+  }
+  return sources
+})
+
+const figureAnchor = computed(() => (figureFocus.value
+  ? { fileId: figureFocus.value.fileId, frame: figureFocus.value.frame ?? null }
+  : null))
+
+/** 疑点详情/列表 → 图纸预览：复用图纸清单的预览，按图元坐标精确定位并标红 */
+function onLocateFigure(figure: IssueFigureRef) {
+  figureFocus.value = figure
+  figureSeq.value += 1
 }
 
 /** 归档（F1 流程终点）：报告确认后归档留痕 */

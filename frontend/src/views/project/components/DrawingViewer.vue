@@ -140,6 +140,14 @@
           @click="focusPageByNo(spot.no)"
         />
       </el-tooltip>
+      <div
+        v-if="entityBox"
+        class="entity-box"
+        :title="`图元 ${props.entityId || ''} · ${props.highlight || ''}`"
+        :style="{ left: `${entityBox.left}px`, top: `${entityBox.top}px`, width: `${entityBox.width}px`, height: `${entityBox.height}px` }"
+      >
+        <span>图元 {{ props.entityId || '' }}</span>
+      </div>
       <template v-if="!copyMode">
         <div
           v-for="marker in searchMarkers"
@@ -187,6 +195,10 @@ const props = defineProps<{
   relatedPages?: number[]
   /** 隐藏页码条（进入预览的入口把「全图」放进自己的工具行时用） */
   hidePageBar?: boolean
+  /** 疑点关联的图元 ID：仅展示，真正定位依据是 entityBounds */
+  entityId?: string | null
+  /** 疑点关联图元的模型空间外接框：按坐标画红色定位框 */
+  entityBounds?: DxfBounds | null
 }>()
 
 const emit = defineEmits<{ (event: 'page-change', page: number | null): void }>()
@@ -358,6 +370,7 @@ const searchMatchCount = ref(0)
 const expandedGroup = ref('')
 type SearchMarker = { key: string; x: number; y: number; text: string; showLabel: boolean }
 const searchMarkers = ref<SearchMarker[]>([])
+const entityBox = ref<{ left: number; top: number; width: number; height: number } | null>(null)
 let activeSearchLabels: DrawingTextLabel[] = []
 let searchSeq = 0
 
@@ -724,6 +737,28 @@ const hotspots = ref<Hotspot[]>([])
 function onViewChanged() {
   updateHotspots()
   updateSearchMarkers()
+  updateEntityBox()
+}
+
+/** 疑点图元定位框：把模型空间的外接框投影到画布，缩放/平移后跟随更新 */
+function updateEntityBox() {
+  const bounds = props.entityBounds
+  if (!viewer || !bounds) {
+    entityBox.value = null
+    return
+  }
+  viewer.GetCamera().updateMatrixWorld()
+  const origin = viewer.GetOrigin()
+  const ox = origin?.x ?? 0
+  const oy = origin?.y ?? 0
+  const topLeft = viewer.SceneToCanvasCoord(bounds.minX - ox, bounds.maxY - oy)
+  const bottomRight = viewer.SceneToCanvasCoord(bounds.maxX - ox, bounds.minY - oy)
+  entityBox.value = {
+    left: Math.min(topLeft.x, bottomRight.x),
+    top: Math.min(topLeft.y, bottomRight.y),
+    width: Math.max(Math.abs(bottomRight.x - topLeft.x), 10),
+    height: Math.max(Math.abs(bottomRight.y - topLeft.y), 10),
+  }
 }
 
 function updateHotspots() {
@@ -805,12 +840,31 @@ function syncActivePage() {
 }
 
 /**
+ * 定位范围：疑点图元框（一行文字）比整页小两个数量级，直接适配会糊成一片，
+ * 往外扩几倍，既看得清图元又保留周边上下文。
+ */
+function zoomBox() {
+  const entity = props.entityBounds
+  if (entity) {
+    const padX = Math.max((entity.maxX - entity.minX) * 3, 1)
+    const padY = Math.max((entity.maxY - entity.minY) * 3, 1)
+    return {
+      minX: entity.minX - padX,
+      minY: entity.minY - padY,
+      maxX: entity.maxX + padX,
+      maxY: entity.maxY + padY,
+    }
+  }
+  return props.focus
+}
+
+/**
  * 定位到指定图框（材料行点进来时看的那一页）。
  * FitView 要的是场景坐标（原始坐标减 origin），坐标不换算会偏到图纸外。
  */
 function focusPage() {
-  const box = props.focus
   const target = viewer
+  const box = zoomBox()
   if (!box || !target) {
     return
   }
@@ -823,6 +877,8 @@ function focusPage() {
     requestAnimationFrame(() => {
       target.FitView(box.minX - ox, box.maxX - ox, box.minY - oy, box.maxY - oy, 0.06)
       target.Render()
+      // 视角落定后再换算定位框，否则拿到的是定位前的投影位置
+      updateEntityBox()
     })
   })
 }
@@ -835,6 +891,20 @@ watch(
       focusPage()
       syncActivePage()
     }
+  },
+)
+
+watch(
+  () => props.entityBounds,
+  () => {
+    entityBox.value = null
+    if (!viewerReady.value) {
+      return
+    }
+    // 连续定位同一疑点时 focus 可能不变，这里等两帧自行重算一次
+    requestAnimationFrame(() => {
+      requestAnimationFrame(updateEntityBox)
+    })
   },
 )
 
@@ -967,6 +1037,26 @@ onBeforeUnmount(cleanup)
 .search-item-page {
   flex-shrink: 0;
   color: #909399;
+}
+.entity-box {
+  position: absolute;
+  z-index: 6;
+  border: 2px solid #f56c6c;
+  background: rgba(245, 108, 108, 0.12);
+  box-shadow: 0 0 0 2px rgba(245, 108, 108, 0.25);
+  pointer-events: none;
+}
+.entity-box span {
+  position: absolute;
+  left: 0;
+  top: -20px;
+  padding: 1px 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #fff;
+  background: #f56c6c;
+  border-radius: 3px;
+  white-space: nowrap;
 }
 .search-marker {
   position: absolute;

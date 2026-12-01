@@ -34,6 +34,8 @@ public class Issue extends BaseEntity {
     private String aiModel;
     /** 归因依据（JSON 数组）：清单行/定额子目/取费规则/判定口径，确定性内核给出，不依赖模型 */
     private String aiReferences;
+    /** 图纸图元引用（JSON）：文件/图元ID/图框/坐标框，用于疑点直达图纸并高亮 */
+    private String figureRef;
     /** PENDING/CONFIRMED/REJECTED */
     private String reviewStatus;
     private Long reviewerId;

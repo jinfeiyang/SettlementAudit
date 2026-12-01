@@ -1,5 +1,6 @@
 <template>
   <span class="drawing-jump">
+    <template v-if="!hideTrigger">
     <template v-if="sources.length">
       <el-button link type="primary" size="small" @click="openForView(sources[0])">
         {{ sourceLabel(sources[0]) }}
@@ -27,10 +28,11 @@
       查看图纸
     </el-button>
     <span v-else class="muted">-</span>
+    </template>
 
     <el-dialog
       v-model="visible"
-      :title="`图纸预览 - ${file?.fileName || ''}${currentLabel ? ' · ' + currentLabel : ''}`"
+      :title="`${titlePrefix} - ${file?.fileName || ''}${currentLabel ? ' · ' + currentLabel : ''}`"
       width="80%"
       top="5vh"
       destroy-on-close
@@ -147,6 +149,8 @@
         :highlight-spec="spec"
         :highlight-fallback="highlightFallback || (highlight ? material : '')"
         :highlight-bounds="highlightBounds"
+        :entity-id="anchorActive ? entityId : ''"
+        :entity-bounds="activeEntityBounds"
         show-pages
         :related-pages="relatedPageNos"
       />
@@ -155,7 +159,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { projectApi } from '@/api'
 import DrawingViewer from './DrawingViewer.vue'
@@ -197,6 +201,18 @@ const props = withDefaults(
     materialKey?: string
     /** 已关联的图页（人工关联，或未人工时按自动命中），用于回显状态 */
     matchedPages?: Array<{ fileId: number; frame: number | null }>
+    /** 疑点关联的图元 ID：与 entityBounds 一起传，预览里画出精确落点 */
+    entityId?: string
+    /** 图元在模型空间的外接框：比整页小，看图表红框用 */
+    entityBounds?: Bounds | null
+    /** 图元所属的那一页：只有看这一页时才按图元框定位，切到别的关联页仍按整页定位 */
+    anchor?: { fileId: number; frame: number | null } | null
+    /** 只挂弹窗，不渲染「所在图页」按钮（疑点侧从外部直接打开） */
+    hideTrigger?: boolean
+    /** 挂载后立即打开第一页（配合 hideTrigger 做外部入口） */
+    openOnMount?: boolean
+    /** 弹窗标题前缀，默认「图纸预览」 */
+    titlePrefix?: string
   }>(),
   {
     sources: () => [],
@@ -210,6 +226,12 @@ const props = withDefaults(
     formulaData: null,
     materialKey: '',
     matchedPages: () => [],
+    entityId: '',
+    entityBounds: null,
+    anchor: null,
+    hideTrigger: false,
+    openOnMount: false,
+    titlePrefix: '图纸预览',
   },
 )
 
@@ -370,6 +392,14 @@ function isCurrent(source: DrawingSource) {
   return current.value?.fileId === source.fileId && current.value?.frame === source.frame
 }
 
+/** 当前预览的是不是疑点图元所在的那一页：只有这一页按图元框精确定位，别的关联页按整页定位 */
+const anchorActive = computed(() => {
+  const target = props.anchor
+  const src = current.value
+  return !!(target && src && target.fileId === src.fileId && target.frame === src.frame)
+})
+const activeEntityBounds = computed(() => (anchorActive.value ? props.entityBounds : null))
+
 /**
  * 页码标签：图框序号优先，因为图签印刷的张号可能重复/缺失（实测同一张图里
  * 「第8张」「第13张」各出现多次），用它当页码会出现重复且对不上定位页。
@@ -466,6 +496,18 @@ function openForMatch() {
 
 /** 供外部「操作」列调用，触发关联预览 */
 defineExpose({ openForMatch })
+
+// 疑点侧没有「所在图页」按钮，挂载后直接打开第一页（图元所在页排在最前）
+onMounted(() => {
+  if (!props.openOnMount) {
+    return
+  }
+  if (props.sources.length) {
+    open(props.sources[0])
+  } else {
+    openFile()
+  }
+})
 </script>
 
 <style scoped>

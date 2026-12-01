@@ -197,11 +197,17 @@ import DrawingJump from './DrawingJump.vue'
 import { findSegmentDrawingHits, type DrawingLabelDoc, type DrawingSource, type SegmentDrawingHit } from './drawingCompare'
 
 /** refreshKey 由父组件在清单重新导入/核查完成后自增，Tab 不销毁也能重新取数 */
-const props = defineProps<{ projectId: number; refreshKey?: number }>()
+const props = defineProps<{
+  projectId: number
+  refreshKey?: number
+  /** 从重复计费疑点跳过来时要展开的重复组号 */
+  focusDupGroup?: number
+}>()
 const emit = defineEmits<{
   (e: 'count', count: number): void
   (e: 'locate-boq', rowNo: number): void
   (e: 'go-boq'): void
+  (e: 'focus-done'): void
 }>()
 
 const tableRef = ref<{ $el: HTMLElement }>()
@@ -249,6 +255,31 @@ function openDupGroup(row: FixedSegmentVO) {
   dupCurrent.value = row
   dupVisible.value = true
 }
+
+/**
+ * 疑点「定位」跳过来：清掉可能把该组过滤掉的查询条件，再展开重复组对比弹窗。
+ * 组号是父级一次性下发的，处理完立即回传复位，避免刷新数据时再次弹窗。
+ */
+watch(
+  [() => props.focusDupGroup, segments],
+  ([group]) => {
+    if (!group || !segments.value.length) {
+      return
+    }
+    keyword.value = ''
+    coreFilter.value = undefined
+    dupFilter.value = ''
+    page.value = 1
+    const rows = groupOf(group)
+    if (rows.length) {
+      dupCurrent.value = rows[0]
+      dupVisible.value = true
+    } else {
+      ElMessage.warning(`表七里没有找到重复组 ${group} 的段落`)
+    }
+    emit('focus-done')
+  },
+)
 
 /**
  * 逐字符对比段名与组内第一段，把不同的字符标出来（供弹窗红色高亮）。
