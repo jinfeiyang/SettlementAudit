@@ -35,7 +35,18 @@ PROJECT_NAME = "2025年中国联通浙江台州5G综合接入（第二期）工�
 DEMO_PROJECT_NAME = "演示项目-清单与图纸自动解析"
 SAMPLE_BOQ = REPO / "backend/data/uploads/3/f564df0f7783411f91336baf89783c9b.xlsx"
 SAMPLE_DWG = REPO / "backend/data/uploads/35/b9112d6cb5584de0ab16f95e5f41503a.dwg"
-OUT = Path("/Users/chenao/Desktop/预审系统演示_完整版.mp4")
+
+
+def _default_out_path() -> Path:
+    """输出位置：优先 DEMO_OUT_DIR，其次当前用户桌面，桌面不存在时回退到 work 目录。"""
+    override = os.environ.get("DEMO_OUT_DIR")
+    if override:
+        return Path(override).expanduser().resolve() / "预审系统演示_完整版.mp4"
+    desktop = Path.home() / "Desktop"
+    return (desktop if desktop.is_dir() else WORK) / "预审系统演示_完整版.mp4"
+
+
+OUT = _default_out_path()
 
 # ---------------------------------------------------------------- 口播与动作
 
@@ -1362,6 +1373,7 @@ def main():
     subs = caption_items(timeline, audio_dur)
     ass = build_ass(subs, WORK / "subs.ass")
 
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     mux(video, audio, ass, OUT, audio_dur)
     (WORK / "timeline.json").write_text(
         json.dumps(timeline, ensure_ascii=False, indent=2), encoding="utf-8"

@@ -606,7 +606,8 @@ def resolve_oda_converter(configured: str = "") -> str:
 def _oda_command(exe: str, src: Path, out_dir: Path) -> list[str]:
     """组装 ODA 命令行；Linux 版依赖 Qt/X11，容器内无 DISPLAY 时用 Xvfb 虚显。"""
     cmd = [exe, str(src.parent), str(out_dir), "ACAD2018", "DXF", "0", "1", src.name]
-    if os.name == "posix" and not os.environ.get("DISPLAY"):
+    # 只有 Linux 容器需要虚显；macOS 的 .app 从终端直接启动即可，套 xvfb-run 反而可能失败
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         xvfb = shutil.which("xvfb-run")
         if xvfb and shutil.which("xauth"):
             cmd = [xvfb, "-a"] + cmd

@@ -7,6 +7,7 @@
 import argparse
 import datetime as dt
 import fnmatch
+import os
 import zipfile
 from pathlib import Path
 from typing import List
@@ -49,11 +50,16 @@ def should_exclude(rel: str, is_dir: bool) -> bool:
         return False
 
     parts = Path(rel).parts
+    # 隐藏目录（.git/.idea/.vscode/本地临时目录等）一律不进交付包；仓库里没有必须随包的隐藏目录
+    if is_dir and parts[-1].startswith("."):
+        return True
     if any(part in EXCLUDE_DIR_NAMES for part in parts[:-1] if not is_dir) or (
         is_dir and parts[-1] in EXCLUDE_DIR_NAMES
     ):
         return True
     if any(rel.startswith(prefix) for prefix in EXCLUDE_PREFIXES):
+        return True
+    if is_dir and any((rel + "/").startswith(prefix) for prefix in EXCLUDE_PREFIXES):
         return True
     if rel.startswith("scripts/demo-video/work/"):
         return True
@@ -63,15 +69,30 @@ def should_exclude(rel: str, is_dir: bool) -> bool:
 
 
 def collect_files() -> List[Path]:
+    """遍历仓库收集待打包文件。
+
+    遇到排除目录直接剪枝（而不是遍历完再过滤）：node_modules 这类目录动辄几万文件，
+    先 rglob 再过滤会让打包慢到几分钟，剪枝后只走需要打包的部分。
+    """
     files: List[Path] = []
-    for path in sorted(ROOT.rglob("*")):
-        rel = path.relative_to(ROOT).as_posix()
-        if path.is_dir():
-            continue
-        if should_exclude(rel, is_dir=False):
-            continue
-        files.append(path)
-    return files
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        base = Path(dirpath)
+        rel_dir = base.relative_to(ROOT).as_posix()
+        keep = []
+        for name in sorted(dirnames):
+            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+            if not should_exclude(rel, is_dir=True):
+                keep.append(name)
+        dirnames[:] = keep
+        for name in sorted(filenames):
+            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+            if rel_dir == "." and name == "DELIVERY_MANIFEST.txt":
+                # 清单由脚本自己生成；根目录若残留旧的清单文件，不要重复打入
+                continue
+            if should_exclude(rel, is_dir=False):
+                continue
+            files.append(base / name)
+    return sorted(files)
 
 
 def build_manifest(files: List[Path]) -> str:
@@ -108,13 +129,27 @@ def main() -> int:
         stamp = dt.datetime.now().strftime("%Y%m%d_%H%M")
         output = DELIVERY_DIR / f"SettlementAudit_delivery_{stamp}.zip"
 
+    written = set()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for path in files:
-            archive.write(path, f"{ARC_ROOT}/{path.relative_to(ROOT).as_posix()}")
+            arcname = f"{ARC_ROOT}/{path.relative_to(ROOT).as_posix()}"
+            if arcname in written:
+                # 重名条目会让 Windows 资源管理器把包判成“已损坏”，直接拦掉
+                print(f"[package] 跳过重复条目: {arcname}")
+                continue
+            written.add(arcname)
+            archive.write(path, arcname)
         archive.writestr(f"{ARC_ROOT}/DELIVERY_MANIFEST.txt", build_manifest(files))
 
     with zipfile.ZipFile(output) as archive:
-        names = set(archive.namelist())
+        name_list = archive.namelist()
+        names = set(name_list)
+        dupes = sorted({n for n in name_list if name_list.count(n) > 1})
+        if dupes:
+            raise RuntimeError("压缩包存在重复条目（Windows 会提示“已损坏”）: " + ", ".join(dupes))
+        bad = archive.testzip()
+        if bad:
+            raise RuntimeError(f"压缩包 CRC 校验失败: {bad}")
         required = {
             f"{ARC_ROOT}/ai-service/.env",
             f"{ARC_ROOT}/scripts/setup_oda.py",
@@ -128,11 +163,15 @@ def main() -> int:
             f"{ARC_ROOT}/frontend/public/fonts/NotoSansSC-Regular.ttf",
             f"{ARC_ROOT}/13结算-2025年中国联通浙江台州5G综合接入（第二期）工程PO-zj-zjszysc-202608180003072-初审.xls",
             f"{ARC_ROOT}/2025年中国联通浙江台州5G综合接入（第二期）工程PO-zj-zjszysc-202608180003072.dwg",
-            f"{ARC_ROOT}/scripts/demo-video/work/assets/竣工图纸样例.dwg",
         }
+        # 演示录像素材（work/assets/）是本地录制中间产物，不入库也不要求存在：
+        # 只在确实存在时顺带打包，避免在没有录制素材的机器上打包直接失败。
+        optional_asset = f"{ARC_ROOT}/scripts/demo-video/work/assets/竣工图纸样例.dwg"
         missing = sorted(required - names)
         if missing:
             raise RuntimeError("压缩包缺少关键文件: " + ", ".join(missing))
+        if optional_asset in names:
+            print("[package] 已附带演示录像素材")
 
     print(f"[package] 已生成: {output}")
     print(f"[package] 文件数: {len(files)}")

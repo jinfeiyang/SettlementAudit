@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "通信工程造价结算 AI 预审分析工具 —— 根启动脚本（编排 backend / ai-service / frontend）",
   "scripts": {
+    "start": "node scripts/bootstrap.js",
     "dev": "node scripts/dev-start.js",
     "dev:backend": "node scripts/run-backend.js",
     "dev:ai": "node scripts/run-ai.js",

@@ -62,31 +62,31 @@ bash scripts/install-toolchain.sh
 
 Windows 需自行安装 JDK 17 和 Maven 3.8+，并确认 `mvn -v` 能在 PowerShell 中运行。
 
-### 3. 安装依赖并启动
+### 3. 一条命令安装依赖并启动
 
-在仓库根目录执行。Windows 用 PowerShell，macOS/Linux 用终端。
-
-Windows PowerShell：
-
-```powershell
-npm install
-npm --prefix frontend install
-python -m pip install -r ai-service/requirements.txt
-npm run setup:oda
-npm run dev
-```
-
-macOS / Linux：
+在仓库根目录执行（Windows 用 PowerShell，macOS/Linux 用终端，命令相同）：
 
 ```bash
-npm install
-npm --prefix frontend install
-python3 -m pip install -r ai-service/requirements.txt
-npm run setup:oda
-npm run dev
+npm start
 ```
 
-`npm run dev` 会同时启动三个服务：
+`npm start` 会自动完成这些事，已装好的部分会跳过，重复执行也安全：
+
+1. 检查并安装根依赖（`npm install`）
+2. 检查并安装前端依赖（`frontend/node_modules` 缺 `vite` 时才装）
+3. 检查并安装 Python 依赖（缺 `fastapi` / `uvicorn` / `python-multipart` 时才 `pip install`）
+4. 解析 JDK / Maven，清理 IDE 注入的环境变量，同时启动三端
+
+按需追加参数：
+
+```bash
+npm start -- --with-oda        # 先安装并配置 ODA（DWG 图纸解析需要），再启动
+npm start -- --install-only    # 只装依赖，不启动
+```
+
+Windows 上 ODA 安装需要联网和管理员权限（脚本会优先用 winget，失败时提示以管理员身份重开终端）；只处理 DXF 或暂不解析 DWG 时不用加这个参数。
+
+启动后三个服务：
 
 | 服务 | 地址 | 说明 |
 | --- | --- | --- |
@@ -94,7 +94,16 @@ npm run dev
 | 后端 | `http://localhost:8080/api/doc.html` | Knife4j 接口文档 |
 | AI/解析服务 | `http://localhost:8000/health` | 图纸解析、清单解析、LLM 网关 |
 
-停止服务：在运行 `npm run dev` 的终端按 `Ctrl+C`。
+停止服务：在运行 `npm start` 的终端按 `Ctrl+C`。
+
+想手动分步执行也可以（效果与 `npm start` 一致）：
+
+```bash
+npm install
+npm --prefix frontend install
+python -m pip install -r ai-service/requirements.txt   # macOS 用 python3
+npm run dev
+```
 
 ### 4. `.env` 配置说明
 
@@ -109,6 +118,7 @@ AI_LLM_MODEL=...
 
 - `AI_ODA_CONVERTER_PATH`：`npm run setup:oda` 会自动写入，不需要手工填。
 - `AI_LLM_*`：来自交付包时已配置；Git 下载时需要自行创建或索取。
+- 交付包默认使用 DeepSeek 官方接口（`AI_LLM_BASE_URL=https://api.deepseek.com/v1`、`AI_LLM_MODEL=deepseek-chat`）；省公司内网网关的三行以 `#` 注释保留在 `.env` 中，内网环境放开注释、注释掉 DeepSeek 三行即可切回。
 - 未配置 LLM：主链路仍可运行，但 AI 归因和报告成文会降级为模板文案。
 - `.env` 含密钥，不要提交 Git，也不要上传到公开网盘。
 
@@ -157,8 +167,10 @@ npm run setup:oda -- --executable "/Applications/ODAFileConverter 10-56-01-947.a
 
 | 账号 | 密码 | 角色 | 权限 |
 | --- | --- | --- | --- |
-| `admin` | `123456` | 造价人员 | 项目/资料/清单/规则库/核查/疑点复核/报告生成编辑 |
-| `manager` | `123456` | 项目经理 | 以上全部 + 报告确认 |
+| `admin` | `123456` | 项目经理（管理员账号） | 全部功能，含用户管理与报告确认 |
+| `manager` | `123456` | 项目经理 | 全部功能，含报告确认 |
+
+> 一期只实现 `MANAGER` 一个角色（造价人员与项目经理的权限区分留待二期接入 4A 统一权限），两个演示账号权限相同；`manager` 单独保留，用于演示「另一个人确认报告」的流程。
 
 建议按下面顺序验证：
 
@@ -186,6 +198,8 @@ npm run setup:oda -- --executable "/Applications/ODAFileConverter 10-56-01-947.a
 | 新下载的 ODA 不可用，旧版本可用 | 用 `--executable` 直接指定旧版本，例如 `npm run setup:oda -- --executable "/Applications/ODAFileConverter <后缀>.app/Contents/MacOS/ODAFileConverter"`，然后重启 AI 服务 |
 | macOS 提示“ODAFileConverter 已损坏，无法打开” | 常见原因是安装时 Qt framework 的 `Versions/Current` 等符号链接被复制成普通文件。请用 `npm run setup:oda -- --installer <DMG路径>` 重装；新版脚本会保留符号链接，并在结构异常时提示重装 |
 | LLM 归因显示模板文案 | `.env` 中 `AI_LLM_*` 未配置或密钥无效；检查后重启 AI 服务 |
+| 换到别的电脑/网络后 AI 归因卡住或报 502/503 | 交付包默认指向 DeepSeek 官方接口（`api.deepseek.com`），需要该网络能访问外网且 Key 有余额；`/health` 的 `llm_configured:true` 只代表参数已配，不代表网络可达。省公司内网环境把 `.env` 里已注释的网关三行放开、注释掉 DeepSeek 三行即可；不配置或不可用时主链路与模板文案照常可用 |
+| 启动前端报 `Failed to write to output file ... Access is denied` 或 `Cannot read directory "../../../../.."` | 解压/安装是在带完整性隔离的终端（IDE 内置终端、沙箱）里做的，`node_modules` 里的可执行文件被标成了低完整性，跑起来写不了目录。在普通 PowerShell（管理员）里对该目录重置一次：`icacls "解压目录" /setintegritylevel "(OI)(CI)M" /T /C`；或换普通终端重新 `npm install` |
 
 ## 仓库结构
 
@@ -234,19 +248,14 @@ npm run setup:oda -- --executable "/Applications/ODAFileConverter 10-56-01-947.a
 ## 启动方式
 
 ```bash
-# 首次安装
-npm install                     # 根依赖（concurrently）
-cd frontend && npm install      # 前端依赖
-python3 -m pip install -r ../ai-service/requirements.txt
+# 一条命令：装好缺失依赖并启动 后端(8080, H2) + AI服务(8000) + 前端(5173)
+npm start
+
+# 顺带安装并配置 ODA（DWG 图纸解析需要）
+npm start -- --with-oda
 
 # 机器上没有 JDK / Maven（brew 也不可用）时，装便携工具链到 ~/tools，无需 sudo
 bash scripts/install-toolchain.sh
-
-# 启用 DWG 图纸解析（Windows/macOS；DXF 可跳过）
-npm run setup:oda
-
-# 一键启动：后端(8080, H2 本地库) + AI服务(8000) + 前端(5173)
-npm run dev
 ```
 
 > 后端由 `scripts/run-backend.js` 启动，JDK / Maven 由 `scripts/toolchain.js` 统一解析：
@@ -298,12 +307,12 @@ npm run package:delivery
 （ODA 路径与 LLM 配置），并排除 `.git`、`node_modules`、`target`、缓存、本地数据库和视频中间产物。
 压缩包内含 API Key，请仅通过安全渠道交付，不要上传到公开网盘或代码仓库。
 
-访问 `http://localhost:5173`，演示账号：
+访问 `http://localhost:5173`，演示账号（一期只有 `MANAGER` 一个角色，两账号权限相同）：
 
 | 账号 | 密码 | 角色 | 权限 |
 | --- | --- | --- | --- |
-| `admin` | `123456` | 造价人员 | 项目/资料/清单/规则库/核查/疑点复核/报告生成编辑 |
-| `manager` | `123456` | 项目经理 | 以上全部 + 报告确认 |
+| `admin` | `123456` | 项目经理（管理员账号） | 全部功能，含用户管理与报告确认 |
+| `manager` | `123456` | 项目经理 | 全部功能，含报告确认 |
 
 ### MySQL 方式（生产/测试）
 
