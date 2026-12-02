@@ -1,12 +1,15 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
     """配置外置：生产在容器云以环境变量注入（容器云方案 04）。"""
 
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="AI_", extra="ignore")
+    model_config = SettingsConfigDict(env_file=str(ENV_FILE), env_prefix="AI_", extra="ignore")
 
     app_name: str = "通信工程造价结算 AI 预审分析工具 - AI/解析服务"
     version: str = "0.1.0"

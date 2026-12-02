@@ -135,6 +135,14 @@ npm run setup:oda -- --installer /path/to/安装包.dmg
 npm run setup:oda -- --installer C:\path\to\ODAFileConverter.msi
 ```
 
+指定 `--installer` 时会强制从该安装包重装，不会复用已存在的 ODA 安装；适合“之前某个安装包可用、新安装不可用”的场景。
+
+macOS 若同时存在多个 ODA 版本（例如 `ODAFileConverter.app` 和带时间后缀的 `ODAFileConverter xxx.app`），脚本会全部探测。若新下载版本不可用、旧版本可用，可直接指定可执行文件：
+
+```bash
+npm run setup:oda -- --executable "/Applications/ODAFileConverter 10-56-01-947.app/Contents/MacOS/ODAFileConverter"
+```
+
 安装后访问 `http://localhost:8000/health`，应看到：
 
 ```json
@@ -173,6 +181,10 @@ npm run setup:oda -- --installer C:\path\to\ODAFileConverter.msi
 | AI 服务启动失败 | 确认已安装 `python-multipart`；重新执行 pip 安装命令 |
 | `/health` 中 `oda_configured=false` | 执行 `npm run setup:oda`，然后重启 AI 服务 |
 | DWG 上传失败但 DXF 正常 | ODA 未安装或路径错误；执行 `npm run setup:oda -- --check` |
+| 报 `DWG 无法直接解析，需先装 ODA File Converter` | AI 服务没有读到 ODA 配置：执行 `npm run setup:oda`，重启 `npm run dev` 或 `npm run dev:ai`，再确认 `/health` 的 `oda_configured=true` |
+| `ODA 转换未产出 DXF（exit -9）` | macOS 多为 Gatekeeper 隔离属性：执行 `npm run setup:oda -- --check` 自动清除；仍失败时手动执行 `xattr -dr com.apple.quarantine /Applications/ODAFileConverter.app` 并重启 AI 服务。Linux 检查 Xvfb/xauth 和内存 |
+| 新下载的 ODA 不可用，旧版本可用 | 用 `--executable` 直接指定旧版本，例如 `npm run setup:oda -- --executable "/Applications/ODAFileConverter <后缀>.app/Contents/MacOS/ODAFileConverter"`，然后重启 AI 服务 |
+| macOS 提示“ODAFileConverter 已损坏，无法打开” | 常见原因是安装时 Qt framework 的 `Versions/Current` 等符号链接被复制成普通文件。请用 `npm run setup:oda -- --installer <DMG路径>` 重装；新版脚本会保留符号链接，并在结构异常时提示重装 |
 | LLM 归因显示模板文案 | `.env` 中 `AI_LLM_*` 未配置或密钥无效；检查后重启 AI 服务 |
 
 ## 仓库结构

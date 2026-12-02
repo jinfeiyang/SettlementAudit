@@ -13,6 +13,7 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ LINE_TYPES = {"LINE", "LWPOLYLINE", "POLYLINE", "SPLINE"}
 # ODA File Converter 常见安装位置（macOS 本地开发 / Linux 容器 / Windows 运维机）
 ODA_CANDIDATES = (
     "/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter",
+    str(Path.home() / "Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter"),
     "/usr/bin/ODAFileConverter",
     "/usr/local/bin/ODAFileConverter",
     "/opt/ODAFileConverter/ODAFileConverter",
@@ -548,6 +550,17 @@ def _to_meters(length: float, units: str) -> float:
     return length * factor
 
 
+def _macos_oda_candidates() -> list[str]:
+    """macOS DMG 可能安装成 ODAFileConverter.app 或带时间后缀的 ODAFileConverter xxx.app。"""
+    if sys.platform != "darwin":
+        return []
+    found: list[str] = []
+    for root in (Path("/Applications"), Path.home() / "Applications"):
+        for exe in sorted(root.glob("ODAFileConverter*.app/Contents/MacOS/ODAFileConverter")):
+            found.append(str(exe))
+    return found
+
+
 def _windows_oda_candidates() -> list[str]:
     """Windows 安装包会把 exe 放进带版本号的子目录（如 ODAFileConverter 27.9），需展开探测。"""
     if os.name != "nt":
@@ -584,7 +597,7 @@ def resolve_oda_converter(configured: str = "") -> str:
         found = shutil.which(name)
         if found:
             return found
-    for candidate in (*ODA_CANDIDATES, *_windows_oda_candidates()):
+    for candidate in (*ODA_CANDIDATES, *_macos_oda_candidates(), *_windows_oda_candidates()):
         if Path(candidate).exists():
             return candidate
     return ""
@@ -609,15 +622,18 @@ def convert_dwg_to_dxf(src: Path, converter: str) -> Path:
     exe = resolve_oda_converter(converter)
     if not exe:
         raise RuntimeError(
-            "DWG 无法直接解析，需先装 ODA File Converter 转 DXF："
-            "安装后设置 AI_ODA_CONVERTER_PATH（Windows 一般为 "
-            r"C:\Program Files\ODA\ODAFileConverter <版本>\ODAFileConverter.exe，"
-            "macOS 为 /Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter，"
-            "Linux 为 /usr/bin/ODAFileConverter），留空时也会自动探测上述路径；"
+            "DWG 无法直接解析：AI 服务当前没有找到可用的 ODA File Converter。"
+            "请先执行 npm run setup:oda 自动安装并写入配置，然后重启 AI 服务（npm run dev 或 npm run dev:ai）；"
+            "再访问 http://localhost:8000/health 确认 oda_configured 为 true。"
+            "如已安装仍报此错，请检查 ai-service/.env 的 AI_ODA_CONVERTER_PATH 是否指向实际 exe，"
             f"或把图纸另存为 DXF 后重新上传。下载：{ODA_DOWNLOAD_URL}"
         )
+    # 复制到干净临时目录再转换：避开上传目录里的其他文件、超长路径和非 ASCII 父目录。
+    in_dir = Path(tempfile.mkdtemp(prefix="preaudit-dwg-in-"))
+    source = in_dir / src.name
+    shutil.copy2(src, source)
     out_dir = Path(tempfile.mkdtemp(prefix="preaudit-dxf-"))
-    cmd = _oda_command(exe, src, out_dir)
+    cmd = _oda_command(exe, source, out_dir)
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=180, check=False)
     except subprocess.TimeoutExpired as exc:
@@ -627,11 +643,20 @@ def convert_dwg_to_dxf(src: Path, converter: str) -> Path:
         detail = (proc.stderr or proc.stdout or b"").decode("utf-8", "ignore").strip()
         if "x server" in detail.lower() or "display" in detail.lower() or "xauth" in detail.lower():
             detail += "（容器内需安装 xvfb 且不能缺 xauth：apt install xvfb xauth / yum install xorg-x11-server-Xvfb xorg-x11-xauth）"
+        if proc.returncode == -9:
+            if sys.platform == "darwin":
+                detail += (
+                    "（macOS 的 -9 常见于 Gatekeeper 隔离属性：执行 "
+                    "xattr -dr com.apple.quarantine /Applications/ODAFileConverter.app "
+                    "后重启 AI 服务；或重新执行 npm run setup:oda）"
+                )
+            elif os.name == "posix":
+                detail += "（Linux 的 -9 常见于内存不足或缺少 Xvfb/xauth；请检查系统日志与图形环境）"
         raise RuntimeError(
             f"ODA 转换未产出 DXF（exit {proc.returncode}）：{detail[:300] or '转换器无输出'}"
             "；请确认图纸版本与转换器兼容、文件未加密"
         )
-    same_name = [p for p in candidates if p.stem.lower() == src.stem.lower()]
+    same_name = [p for p in candidates if p.stem.lower() == source.stem.lower()]
     return (same_name or candidates)[0]
 
 

@@ -6,6 +6,7 @@ ai-service/.env 的 AI_ODA_CONVERTER_PATH。DXF 图纸不需要 ODA。
 """
 
 import argparse
+import glob
 import json
 import os
 import platform
@@ -101,13 +102,10 @@ def candidate_paths() -> List[Path]:
 
     system = platform.system()
     if system == "Darwin":
-        paths.extend(
-            Path(p)
-            for p in (
-                "/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter",
-                str(Path.home() / "Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter"),
-            )
-        )
+        # ODA 的 DMG 常安装成 ODAFileConverter.app，也会保留 ODAFileConverter <时间>.app；
+        # 两个名字都要探测，避免新下载的版本不可用却漏掉旧版本。
+        for root in (Path("/Applications"), Path.home() / "Applications"):
+            paths.extend(Path(p) for p in sorted(glob.glob(str(root / "ODAFileConverter*.app/Contents/MacOS/ODAFileConverter"))))
     elif system == "Windows":
         roots = [
             Path(os.environ.get("ProgramFiles", r"C:\Program Files")),
@@ -121,7 +119,7 @@ def candidate_paths() -> List[Path]:
                 root / "ODA" / "ODAFileConverter.exe",
             ]
             for pattern in patterns:
-                paths.extend(Path(str(p)) for p in __import__("glob").glob(str(pattern)))
+                paths.extend(Path(str(p)) for p in glob.glob(str(pattern)))
     else:
         paths.extend(Path(p) for p in ("/usr/bin/ODAFileConverter", "/usr/local/bin/ODAFileConverter", "/opt/oda/ODAFileConverter"))
 
@@ -134,6 +132,74 @@ def find_existing() -> Optional[Path]:
             return path
     which = shutil.which("ODAFileConverter") or shutil.which("ODAFileConverter.exe")
     return Path(which) if which else None
+
+
+def clear_macos_quarantine(executable: Path) -> None:
+    """清除 Gatekeeper 隔离属性，并在签名异常时做 ad-hoc 重签名。"""
+    if platform.system() != "Darwin" or not executable.is_file():
+        return
+    app = next((p for p in executable.parents if p.suffix == ".app"), None)
+    if app is None:
+        return
+
+    frameworks = app / "Contents" / "Frameworks"
+    if frameworks.is_dir():
+        broken = [
+            fw for fw in frameworks.glob("*.framework")
+            if (fw / "Versions" / "Current").exists() and not (fw / "Versions" / "Current").is_symlink()
+        ]
+        if broken:
+            raise RuntimeError(
+                "ODA 安装结构异常：Qt framework 的 Versions/Current 符号链接已丢失，"
+                "重签名无法修复。请用 npm run setup:oda -- --installer <DMG路径> 重新安装"
+            )
+
+    result = subprocess.run(
+        ["xattr", "-dr", "com.apple.quarantine", str(app)],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode == 0:
+        log(f"已清除 macOS 隔离属性: {app}")
+    else:
+        log(f"清除隔离属性失败（可能需要 sudo 或在普通终端执行）: {result.stderr.strip()[:200]}")
+
+    verify = subprocess.run(
+        ["codesign", "--verify", "--deep", "--strict", str(app)],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    detail = ((verify.stderr or "") + "\n" + (verify.stdout or "")).lower()
+    signature_problems = (
+        "not signed",
+        "invalid signature",
+        "signature invalid",
+        "sealed resource is missing",
+        "resource envelope is obsolete",
+        "verification failed",
+        "bundle format is ambiguous",
+    )
+    if verify.returncode == 0 or not any(key in detail for key in signature_problems):
+        return
+
+    log("检测到 ODA 签名异常，执行 ad-hoc 重签名（macOS“已损坏”提示的常见修复）")
+    resign = subprocess.run(
+        ["codesign", "--force", "--deep", "--sign", "-", str(app)],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if resign.returncode != 0:
+        raise RuntimeError(f"ODA 重签名失败: {(resign.stderr or resign.stdout).strip()[:300]}")
+    subprocess.run(
+        ["xattr", "-dr", "com.apple.quarantine", str(app)],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    log(f"已完成 ad-hoc 重签名: {app}")
 
 
 def mac_arch() -> str:
@@ -180,7 +246,9 @@ def install_macos(dmg: Path) -> Path:
         target = target_root / app.name
         if target.exists():
             shutil.rmtree(target)
-        shutil.copytree(app, target)
+        # 必须保留符号链接：Qt framework 用 Versions/Current 等 symlink 描述结构，
+        # 默认 copytree 会把它们复制成普通文件，导致 Gatekeeper 判定“已损坏”。
+        shutil.copytree(app, target, symlinks=True)
         subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(target)], check=False, capture_output=True)
 
         binary = target / "Contents" / "MacOS" / "ODAFileConverter"
@@ -294,14 +362,27 @@ def verify(executable: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="安装并配置 ODA File Converter（Windows/macOS）")
     parser.add_argument("--installer", help="本地安装包路径：dmg/msi/AppImage/deb/rpm")
+    parser.add_argument("--executable", help="直接指定已安装的 ODAFileConverter 可执行文件路径")
     parser.add_argument("--check", action="store_true", help="只检测并配置已有 ODA，不下载")
     parser.add_argument("--force-download", action="store_true", help="即使已安装也重新下载")
     args = parser.parse_args()
 
+    if args.executable:
+        executable = Path(args.executable).expanduser().resolve()
+        if not executable.is_file():
+            raise RuntimeError(f"指定的 ODA 可执行文件不存在: {executable}")
+        log(f"使用指定版本: {executable}")
+        clear_macos_quarantine(executable)
+        configure_env(executable)
+        verify(executable)
+        return 0
+
     log("检测 ODA File Converter…")
-    existing = None if args.force_download else find_existing()
+    # 指定本地安装包时强制走安装流程，避免“已检测到旧安装”而跳过 --installer。
+    existing = None if (args.force_download or args.installer) else find_existing()
     if existing:
         log(f"检测到已安装版本: {existing}")
+        clear_macos_quarantine(existing)
         configure_env(existing)
         verify(existing)
         return 0
@@ -332,6 +413,7 @@ def main() -> int:
     else:
         raise RuntimeError(f"不支持的操作系统: {system}")
 
+    clear_macos_quarantine(executable)
     configure_env(executable)
     verify(executable)
     log("完成。DWG 图纸现在可以上传解析。")
