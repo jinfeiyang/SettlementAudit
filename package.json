@@ -8,6 +8,8 @@
     "dev:backend": "node scripts/run-backend.js",
     "dev:ai": "node scripts/run-ai.js",
     "dev:web": "cd frontend && npm run dev",
+    "setup:oda": "node scripts/run-python.js scripts/setup_oda.py",
+    "package:delivery": "node scripts/run-python.js scripts/package_delivery.py",
     "build": "npm run build:web",
     "build:web": "cd frontend && npm run build",
     "build:backend": "cd backend && mvn -DskipTests package",

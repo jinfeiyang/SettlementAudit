@@ -2,6 +2,179 @@
 
 造价人员与 AI 协同的结算预审工具：**双轨并行** = 确定性核算内核（CAD 矢量解析、清单标准化、定额/取费核查、疑点分级）+ 大模型（语义对齐、疑点归因、报告成文；不改金额、不下结论）。
 
+## 拿到代码后如何运行（先看这里）
+
+本章节面向第一次拿到代码的人，覆盖 Windows / macOS 本地运行。无需 Docker、K8s、MySQL 或 Redis；默认用 H2 文件库，首次启动自动建表并初始化演示账号和首批规则。
+
+### 1. 先确认你拿到的是哪种代码
+
+| 来源 | `.env` 情况 | 演示样例文件 | 说明 |
+| --- | --- | --- | --- |
+| 交付压缩包 `SettlementAudit_delivery_*.zip` | **已包含** `ai-service/.env` | **已包含** | 内含 ODA 路径、LLM 地址/密钥/模型和主目录下的演示样例；解压后直接按下面步骤运行 |
+| Git 仓库 clone / 下载源码 | **不包含** `ai-service/.env` | **已包含** | `.env` 被 Git 忽略，需向交付方索取或自行创建；两个演示样例随仓库提交 |
+
+仓库和交付包中均包含两个演示样例文件，位于仓库主目录，可直接用于新建项目导入验证：
+
+```text
+13结算-2025年中国联通浙江台州5G综合接入（第二期）工程PO-zj-zjszysc-202608180003072-初审.xls
+2025年中国联通浙江台州5G综合接入（第二期）工程PO-zj-zjszysc-202608180003072.dwg
+```
+
+其中清单样例是老版 `.xls` 格式，后端已支持直接上传解析；DWG 样例用于验证 ODA 转换链路。如果只测试 DXF，请在界面中另行上传 DXF 文件。演示视频脚本另外使用 `scripts/demo-video/work/assets/` 下的样例副本，手动验证请以仓库主目录的这两个文件为准。
+
+如果是交付方准备压缩包，在项目根目录执行：
+
+```bash
+npm run package:delivery
+```
+
+压缩包输出到 `delivery/`，包含 `.env`，但不包含 `.git`、`node_modules`、`target`、本地数据库和视频中间产物。压缩包包含 API Key，请只通过安全渠道交付。
+
+### 2. 安装前置环境
+
+| 组件 | 版本 | 是否必须 | 说明 |
+| --- | --- | --- | --- |
+| Node.js | 18+，建议 20 LTS | 必须 | 前端与根目录启动脚本 |
+| npm | 随 Node 安装 | 必须 | 安装前端/根依赖 |
+| Python | 3.11，3.10+ 通常可用 | 必须 | AI/解析服务 |
+| JDK | 17+ | 必须 | 后端编译运行 |
+| Maven | 3.8+ | 必须 | 后端构建运行 |
+| MySQL | 8.0 | 可选 | 本地默认 H2，不需要 MySQL |
+| Redis | 6+ | 可选 | 一期未强依赖 |
+| ODA File Converter | 官方免费软件 | DWG 必须，DXF 可跳过 | 由 `npm run setup:oda` 自动安装配置，仓库不提供二进制 |
+
+检查命令：
+
+```bash
+node -v
+npm -v
+python --version      # Windows
+python3 --version     # macOS / Linux
+java -version
+mvn -v
+```
+
+如果 macOS/Linux 没有 JDK 或 Maven，可执行：
+
+```bash
+bash scripts/install-toolchain.sh
+```
+
+Windows 需自行安装 JDK 17 和 Maven 3.8+，并确认 `mvn -v` 能在 PowerShell 中运行。
+
+### 3. 安装依赖并启动
+
+在仓库根目录执行。Windows 用 PowerShell，macOS/Linux 用终端。
+
+Windows PowerShell：
+
+```powershell
+npm install
+npm --prefix frontend install
+python -m pip install -r ai-service/requirements.txt
+npm run setup:oda
+npm run dev
+```
+
+macOS / Linux：
+
+```bash
+npm install
+npm --prefix frontend install
+python3 -m pip install -r ai-service/requirements.txt
+npm run setup:oda
+npm run dev
+```
+
+`npm run dev` 会同时启动三个服务：
+
+| 服务 | 地址 | 说明 |
+| --- | --- | --- |
+| 前端 | `http://localhost:5173` | 主界面 |
+| 后端 | `http://localhost:8080/api/doc.html` | Knife4j 接口文档 |
+| AI/解析服务 | `http://localhost:8000/health` | 图纸解析、清单解析、LLM 网关 |
+
+停止服务：在运行 `npm run dev` 的终端按 `Ctrl+C`。
+
+### 4. `.env` 配置说明
+
+`ai-service/.env` 有四类配置：
+
+```text
+AI_ODA_CONVERTER_PATH=...
+AI_LLM_BASE_URL=...
+AI_LLM_API_KEY=...
+AI_LLM_MODEL=...
+```
+
+- `AI_ODA_CONVERTER_PATH`：`npm run setup:oda` 会自动写入，不需要手工填。
+- `AI_LLM_*`：来自交付包时已配置；Git 下载时需要自行创建或索取。
+- 未配置 LLM：主链路仍可运行，但 AI 归因和报告成文会降级为模板文案。
+- `.env` 含密钥，不要提交 Git，也不要上传到公开网盘。
+
+### 5. DWG / DXF 图纸说明
+
+- DXF：无需 ODA，安装 Python 依赖后即可解析。
+- DWG：必须先安装 ODA File Converter。只需要在运行 AI 服务的电脑安装一次，不需要每个浏览器客户端安装。
+- 一键安装：
+
+```bash
+npm run setup:oda
+```
+
+- 只检测并补写配置：
+
+```bash
+npm run setup:oda -- --check
+```
+
+- 网络受限时手动下载官方安装包后执行：
+
+```bash
+npm run setup:oda -- --installer /path/to/安装包.dmg
+npm run setup:oda -- --installer C:\path\to\ODAFileConverter.msi
+```
+
+安装后访问 `http://localhost:8000/health`，应看到：
+
+```json
+"oda_configured": true
+```
+
+如果 AI 服务是在安装 ODA 之前启动的，需重启 `npm run dev` 或 `npm run dev:ai`。
+
+### 6. 登录账号与第一次验证
+
+打开 `http://localhost:5173`：
+
+| 账号 | 密码 | 角色 | 权限 |
+| --- | --- | --- | --- |
+| `admin` | `123456` | 造价人员 | 项目/资料/清单/规则库/核查/疑点复核/报告生成编辑 |
+| `manager` | `123456` | 项目经理 | 以上全部 + 报告确认 |
+
+建议按下面顺序验证：
+
+1. `admin` 登录，确认工作台和项目管理正常。
+2. 新建预审项目，在「资料与解析」中上传主目录下的演示样例：
+   `13结算-2025年中国联通浙江台州5G综合接入（第二期）工程PO-zj-zjszysc-202608180003072-初审.xls`
+   和 `2025年中国联通浙江台州5G综合接入（第二期）工程PO-zj-zjszysc-202608180003072.dwg`，
+   确认清单与图纸自动解析。
+3. 发起自动核查，查看疑点分级、风险点分类和 AI 归因。
+4. 打开疑点详情，确认 `AI_LLM_MODEL` 对应模型信息；未配置 LLM 时显示模板降级文案。
+5. 用 `manager` 登录，确认报告管理和报告确认流程。
+
+### 7. 常见问题
+
+| 现象 | 处理 |
+| --- | --- |
+| `spawn mvn ENOENT` | Maven 不在 PATH；Windows 安装 Maven 后重开终端，macOS/Linux 可执行 `bash scripts/install-toolchain.sh` |
+| 8080 / 8000 / 5173 端口占用 | 关闭旧服务；macOS/Linux 用 `lsof -nP -iTCP:8080 -sTCP:LISTEN`，Windows 用 `netstat -ano | findstr :8080` |
+| H2 文件被锁 | 关闭其他后端实例或 IDE 中运行的 Application |
+| AI 服务启动失败 | 确认已安装 `python-multipart`；重新执行 pip 安装命令 |
+| `/health` 中 `oda_configured=false` | 执行 `npm run setup:oda`，然后重启 AI 服务 |
+| DWG 上传失败但 DXF 正常 | ODA 未安装或路径错误；执行 `npm run setup:oda -- --check` |
+| LLM 归因显示模板文案 | `.env` 中 `AI_LLM_*` 未配置或密钥无效；检查后重启 AI 服务 |
+
 ## 仓库结构
 
 ```
@@ -57,6 +230,9 @@ python3 -m pip install -r ../ai-service/requirements.txt
 # 机器上没有 JDK / Maven（brew 也不可用）时，装便携工具链到 ~/tools，无需 sudo
 bash scripts/install-toolchain.sh
 
+# 启用 DWG 图纸解析（Windows/macOS；DXF 可跳过）
+npm run setup:oda
+
 # 一键启动：后端(8080, H2 本地库) + AI服务(8000) + 前端(5173)
 npm run dev
 ```
@@ -74,6 +250,41 @@ npm run dev:backend:mysql  # 后端，连接本地 MySQL（需先执行 db/schem
 npm run dev:ai             # AI/解析服务（8000）
 npm run dev:web            # 前端（5173，代理 /api -> 8080、/ai -> 8000）
 ```
+
+### ODA File Converter 一键安装（DWG 必需）
+
+```bash
+npm run setup:oda
+```
+
+脚本会自动检测系统：macOS 从 ODA 官方下载对应 Apple 芯片/Intel 的 DMG 并安装；
+Windows 优先用 `winget` 安装，失败时下载官方 MSI（需要管理员权限）。安装后自动写入
+`ai-service/.env` 的 `AI_ODA_CONVERTER_PATH`，无需手工改配置。仓库不分发 ODA 二进制。
+
+只检测/补写配置、不下载安装：
+
+```bash
+npm run setup:oda -- --check
+```
+
+如果网络环境无法访问 ODA 官网，可先从 <https://www.opendesign.com/guestfiles/oda_file_converter>
+手动下载安装包，再执行：
+
+```bash
+npm run setup:oda -- --installer /path/to/安装包.dmg
+```
+
+安装后访问 `http://localhost:8000/health`，`oda_configured` 应为 `true`。如果 AI 服务是在安装 ODA 之前启动的，需重启 `npm run dev` 或 `npm run dev:ai` 后再复核。
+
+### 交付压缩包（含 `.env`）
+
+```bash
+npm run package:delivery
+```
+
+输出到 `delivery/SettlementAudit_delivery_时间戳.zip`。该压缩包会**明确包含** `ai-service/.env`
+（ODA 路径与 LLM 配置），并排除 `.git`、`node_modules`、`target`、缓存、本地数据库和视频中间产物。
+压缩包内含 API Key，请仅通过安全渠道交付，不要上传到公开网盘或代码仓库。
 
 访问 `http://localhost:5173`，演示账号：
 
@@ -110,7 +321,7 @@ DB_URL='jdbc:mysql://localhost:3306/cost_preaudit?...' DB_USERNAME=root DB_PASSW
 
 - 未配置 LLM（`AI_LLM_BASE_URL` / `AI_LLM_API_KEY`）时：`/llm/chat` 返回 503，后端自动降级为模板文案，主链路不受影响。
 - 未安装 `ezdxf` 或图纸异常（加密/Xref）时：图纸解析返回明确失败原因，清单核查不受影响。
-- DWG 需先由 ODA File Converter 转 DXF：安装后设 `AI_ODA_CONVERTER_PATH`（macOS 一般 `/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter`，Linux `/usr/bin/ODAFileConverter`）；留空时自动探测这些路径与 PATH，`/health` 的 `oda_converter` 返回实际命中路径；一期图元坐标回溯延后至二期，仅做清单行号回溯。
+- DWG 需先由 ODA File Converter 转 DXF：推荐先执行 `npm run setup:oda` 一键安装并配置；也可手工安装后设 `AI_ODA_CONVERTER_PATH`（macOS 一般 `/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter`，Linux `/usr/bin/ODAFileConverter`）。留空时自动探测这些路径与 PATH，`/health` 的 `oda_converter` 返回实际命中路径；一期图元坐标回溯延后至二期，仅做清单行号回溯。
 
 ## 接口
 

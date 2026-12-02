@@ -2,7 +2,7 @@
   <el-card shadow="never">
     <template #header>
       <div class="header-row">
-        <span>预审报告管理（初稿成文 / 复核确认 / Word 导出）</span>
+        <span>预审报告管理（初稿成文 / 复核确认 / Word、PDF 导出）</span>
         <div class="right">
           <el-select
             v-model="projectId"
@@ -42,7 +42,7 @@
       <el-table-column label="生成时间" width="170">
         <template #default="{ row }">{{ datetime(row.createTime) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="300" fixed="right">
+      <el-table-column label="操作" width="390" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="preview(row)">预览</el-button>
           <el-button
@@ -52,6 +52,14 @@
             @click="exportWord(row)"
           >
             导出 Word
+          </el-button>
+          <el-button
+            link
+            type="primary"
+            :disabled="!['CONFIRMED', 'EXPORTED'].includes(row.status)"
+            @click="exportPdf(row)"
+          >
+            导出 PDF
           </el-button>
           <el-button
             link
@@ -226,6 +234,10 @@ async function remove(row: ReportVO) {
 
 function exportWord(row: ReportVO) {
   reportApi.exportWord(row.id, row.title)
+}
+
+function exportPdf(row: ReportVO) {
+  reportApi.exportPdf(row.id, row.title)
 }
 
 onMounted(async () => {

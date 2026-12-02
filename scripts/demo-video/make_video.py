@@ -16,8 +16,10 @@ import imageio_ffmpeg
 from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent.parent
 WORK = ROOT / "work"
 FRAMES = ROOT / "frames" / "take"
+ASSETS = WORK / "assets"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
 VOICE = "Tingting"
@@ -29,6 +31,10 @@ FPS = 30
 BASE = "http://localhost:5173"
 PROJECT_ID = 36
 PROJECT_NAME = "2025年中国联通浙江台州5G综合接入（第二期）工程"
+# 新建项目演示用的小样：清单只有几行，图纸可直接上传解析，避免录制时等大文件
+DEMO_PROJECT_NAME = "演示项目-清单与图纸自动解析"
+SAMPLE_BOQ = REPO / "backend/data/uploads/3/f564df0f7783411f91336baf89783c9b.xlsx"
+SAMPLE_DWG = REPO / "backend/data/uploads/35/b9112d6cb5584de0ab16f95e5f41503a.dwg"
 OUT = Path("/Users/chenao/Desktop/预审系统演示_完整版.mp4")
 
 # ---------------------------------------------------------------- 口播与动作
@@ -75,6 +81,26 @@ SCRIPT = [
         "action": "project_list",
     },
     {
+        "text": "项目管理右上角可以新建预审项目。选择图纸后，系统自动识别图签里的项目名称、编号和参建单位，减少手工录入。",
+        "action": "project_create_dialog",
+    },
+    {
+        "text": "这里新建一个演示项目，确认项目名称后保存，项目进入待导入状态。",
+        "action": "project_create_save",
+    },
+    {
+        "text": "在资料与解析页上传清单 Excel 和竣工图。上传后自动解析：清单保留原始行号，图纸提取图框、图签和材料表，并量算光缆长度。",
+        "action": "project_upload_files",
+    },
+    {
+        "text": "解析成功后，清单可解析率、图纸页数和量算结果都直接可见，后续核查全部基于这份结构化数据。",
+        "action": "project_imported_view",
+    },
+    {
+        "text": "回到项目列表，继续看已经核查完成的演示项目。",
+        "action": "project_return",
+    },
+    {
         "text": "这里用演示项目直接进入预审作业。",
         "action": "project_enter",
     },
@@ -87,7 +113,7 @@ SCRIPT = [
         "action": "project_buttons",
     },
     {
-        "text": "核查概览按高、中、低三级展示疑点分布。当前项目有 15 条待复核疑点，其中高风险 2 条、中风险 4 条、低风险 9 条。",
+        "text": "核查概览按高、中、低三级展示疑点分布。当前项目有 16 条待复核疑点，其中高风险 2 条、中风险 5 条、低风险 9 条。",
         "action": "overview_counts",
     },
     {
@@ -95,7 +121,7 @@ SCRIPT = [
         "action": "risk_options",
     },
     {
-        "text": "这个项目现在是偏差 2 条、图纸不符 4 条、取费规则 1 条、重复计费 8 条，和上面按类型看的分布不是一回事——类型说的是哪个核查环节出的问题，风险点说的是这问题的性质。",
+        "text": "这个项目现在是偏差 3 条、图纸不符 4 条、取费规则 1 条、重复计费 8 条，和上面按类型看的分布不是一回事——类型说的是哪个核查环节出的问题，风险点说的是这问题的性质。",
         "action": "risk_options_close",
     },
     {
@@ -111,12 +137,16 @@ SCRIPT = [
         "action": "issue_detail",
     },
     {
-        "text": "下方是参考依据，包含清单行、定额子目和判定口径。如果配置了大模型，这里还会给出 AI 归因建议；没有配置时显示模板提示，但确定性依据仍然完整可查。",
+        "text": "中间是 AI 归因建议，只解释原因，还会标明使用的模型；下面才是参考依据，包含清单行、定额子目和判定口径。大模型不可用时退回模板提示，确定性依据始终完整可查。",
         "action": "issue_detail_lower",
     },
     {
         "text": "复核人员可以点“定位”回到工程量清单对应行，核对原始数据；也可以在这里确认或驳回，并填写复核意见。列表上方支持批量确认、批量驳回和导出疑点清单。",
         "action": "issue_actions_hover",
+    },
+    {
+        "text": "列表里的“定位图元”直接复用图纸预览：按全图、关联图纸和具体图页列出候选，标题带材料名，红框就是命中的图元。",
+        "action": "issue_figure",
     },
     {
         "text": "录制时只打开详情和定位，不实际确认或驳回，避免改变待复核状态。",
@@ -144,10 +174,14 @@ SCRIPT = [
     },
     {
         "text": "这里要说明三个编号不是一回事：第 17 张是系统生成的图框序号，图号 9 是图签上印的图号，材料表里的第 7 行是表格行号，所以不能把图号和行号混在一起看。",
+        "action": "drawing_result_hover",
+    },
+    {
+        "text": "点击搜索结果即可定位到这一页，命中的图元会用红框标出来。",
         "action": "drawing_result",
     },
     {
-        "text": "点击结果即可定位到该页并标出文字位置；复制模式还可以把图纸文字按图页整理成可框选复制的文本视图。",
+        "text": "复制模式把图纸文字按图页整理成可框选复制的文本，图签和材料表可以直接摘取。",
         "action": "drawing_copy",
     },
     {
@@ -169,6 +203,10 @@ SCRIPT = [
     {
         "text": "操作列的“关联”或“调整”可以打开图纸预览，对当前页做人工关联；已有自动匹配时也可以点“恢复自动”。",
         "action": "cable_actions",
+    },
+    {
+        "text": "手动调整关联页后，重复计费疑点的定位图元会同步刷新，两处看到的页码始终一致。",
+        "action": "cable_sync_hover",
     },
     {
         "text": "所有人工判断都会进入人工结论台账，包括图纸材料编辑、材料合并、清单匹配和数量分项修正。",
@@ -199,7 +237,7 @@ SCRIPT = [
         "action": "report_preview",
     },
     {
-        "text": "报告管理页可以跨项目查看报告、预览、导出 Word 和确认。",
+        "text": "报告管理页可以跨项目查看报告、预览，并导出 Word 和 PDF。",
         "action": "report_mgmt_hover",
     },
     {
@@ -207,7 +245,7 @@ SCRIPT = [
         "action": "report_mgmt_preview",
     },
     {
-        "text": "注意：报告管理页没有 PDF 导出，PDF 在项目内的“预审报告”页签操作。",
+        "text": "项目内的“预审报告”页签和报告管理页用的是同一份结构化内容，PDF 中文不乱码；已确认或已导出的报告不能删除。",
         "action": "report_done",
     },
     {
@@ -624,6 +662,60 @@ async def act_project_list(d, item):
     await d.move_to(d.page.get_by_text("状态", exact=True).first, settle=0.6)
 
 
+async def act_project_create_dialog(d, item):
+    await d.click_locator(d.page.get_by_role("button", name="新建预审项目"), settle=0.45)
+    dlg = await d.dialog()
+    await d.move_to(dlg.get_by_text("导入图纸"), settle=0.7)
+    inp = dlg.locator('input[type="file"]').first
+    if await inp.count():
+        await inp.set_input_files(str(ASSETS / "竣工图纸样例.dwg"))
+        await d.page.wait_for_timeout(1800)
+    await d.move_to(dlg.locator(".guess-tip"), settle=0.7)
+    await dlg.get_by_placeholder("如：XX 市 XX 段光缆线路工程").fill(DEMO_PROJECT_NAME)
+    await d.move_to(dlg.get_by_role("button", name="保存"), settle=0.6)
+
+
+async def act_project_create_save(d, item):
+    dlg = await d.dialog()
+    await d.click_locator(dlg.get_by_role("button", name="保存"), settle=0.4)
+    await d.page.wait_for_url(re.compile(r"/projects/\d+"), timeout=20000)
+    await d.page.wait_for_timeout(900)
+    await d.ensure_cursor()
+    await d.move_to(d.page.get_by_role("tab", name=re.compile("资料与解析")), settle=0.7)
+
+
+async def act_project_upload_files(d, item):
+    tab = d.page.get_by_role("tab", name=re.compile("资料与解析"))
+    if await tab.count():
+        await d.click_locator(tab, settle=0.35)
+        await d.page.wait_for_timeout(400)
+    await d.move_to(d.page.get_by_text("上传后自动解析"), settle=0.6)
+    boq = d.page.locator('input[type="file"]').first
+    await boq.set_input_files(str(ASSETS / "工程量清单样例.xlsx"))
+    await d.page.wait_for_timeout(900)
+    dwg = d.page.locator('input[type="file"]').first
+    await dwg.set_input_files(str(ASSETS / "竣工图纸样例.dwg"))
+    await d.page.wait_for_timeout(1200)
+    await d.move_to(d.page.get_by_text("清单文件（Excel）"), settle=0.6)
+
+
+async def act_project_imported_view(d, item):
+    for _ in range(80):
+        if await d.page.locator(".file-table .el-tag--success").count() >= 3:
+            break
+        await d.page.wait_for_timeout(500)
+    tables = d.page.locator(".file-table")
+    await d.move_to(tables.first.locator(".el-table__row").first, settle=0.8)
+    await d.move_to(tables.first.locator(".el-table__row").first.locator("td").nth(4), settle=0.5)
+    await d.move_to(d.page.get_by_text("图纸文件（DXF / DWG）"), settle=0.5)
+    await d.move_to(tables.nth(1).locator(".el-table__row").first, settle=0.8)
+
+
+async def act_project_return(d, item):
+    await d.nav("/projects", settle=0.7)
+    await d.move_to(d.page.get_by_role("button", name="新建预审项目"), settle=0.6)
+
+
 async def act_project_enter(d, item):
     await d.page.get_by_placeholder("项目名称模糊匹配").fill("台州")
     await d.click_locator(d.page.get_by_role("button", name="查询").first, settle=0.35)
@@ -711,9 +803,13 @@ async def act_issue_detail(d, item):
 async def act_issue_detail_lower(d, item):
     dlg = await d.dialog()
     body = dlg.locator(".el-dialog__body")
-    await d.scroll_body(body, 360)
-    await d.move_to(dlg.get_by_text("参考依据（确定性核算出处）"), settle=0.65)
-    await d.move_to(dlg.get_by_text("AI 归因建议（仅建议，不作为结论）"), settle=0.7)
+    await d.scroll_body(body, 340)
+    await d.move_to(dlg.get_by_text("AI 归因建议（仅建议，不作为结论）"), settle=0.8)
+    model = dlg.get_by_text(re.compile("模型：")).first
+    if await model.count():
+        await d.move_to(model, settle=0.8)
+    await d.scroll_body(body, 620)
+    await d.move_to(dlg.get_by_text("参考依据（确定性核算出处）"), settle=0.7)
     await d.scroll_body(body, 0)
 
 
@@ -726,10 +822,23 @@ async def act_issue_actions_hover(d, item):
             await d.move_to(loc, settle=0.45)
 
 
+async def act_issue_figure(d, item):
+    row = d.page.locator("#pane-issues .el-table__row").first
+    await d.click_locator(row.get_by_role("button", name="定位图元", exact=True), settle=0.4)
+    dlg = await d.dialog()
+    await d.wait_drawing_ready(dlg)
+    await d.move_to(dlg.get_by_text("材料：砌筑交接箱基座"), settle=0.8)
+    related = dlg.get_by_role("button", name=re.compile("关联图纸"))
+    if await related.count():
+        await d.move_to(related.first, settle=0.6)
+    await d.move_to(dlg.get_by_role("button", name="第 17 张", exact=True), settle=0.6)
+    await d.close_dialog()
+
+
 async def act_locate_boq(d, item):
     await d.tab("issues")
     await d.click_locator(
-        d.page.locator("#pane-issues .el-table__row").first.get_by_role("button", name="定位"),
+        d.page.locator("#pane-issues .el-table__row").first.get_by_role("button", name="定位", exact=True),
         settle=0.4,
     )
     await d.page.wait_for_timeout(750)
@@ -781,6 +890,15 @@ async def act_drawing_search(d, item):
     await inp.press("Enter")
     await d.page.wait_for_timeout(900)
     await d.move_to(dlg.get_by_text("找到 2 处，按图张分组"), settle=0.8)
+
+
+async def act_drawing_result_hover(d, item):
+    dlg = await d.dialog()
+    group = dlg.locator(".search-group-head").filter(has_text="第 17 张（图号 9）").first
+    if await group.count():
+        await d.move_to(group, settle=0.85)
+    else:
+        await d.move_to(dlg.get_by_text("第 17 张（图号 9）"), settle=0.85)
 
 
 async def act_drawing_result(d, item):
@@ -857,6 +975,19 @@ async def act_cable_actions(d, item):
     await d.move_to(panel.get_by_role("button", name="恢复自动").first, settle=0.5)
 
 
+async def act_cable_sync_hover(d, item):
+    panel = d.page.locator("#pane-construction-cable")
+    row = panel.locator(".el-table__row").filter(has_text="罗佑宿舍1#楼光交-1#楼3F弱电井").first
+    if await row.count():
+        await d.move_to(row, settle=0.7)
+        for name in ("调整", "恢复自动"):
+            loc = row.get_by_role("button", name=name, exact=True)
+            if await loc.count():
+                await d.move_to(loc, settle=0.5)
+    else:
+        await d.move_to(panel.get_by_role("button", name="恢复自动").first, settle=0.7)
+
+
 async def act_manual_tab(d, item):
     await d.tab("manual-conclusions")
     panel = d.page.locator("#pane-manual-conclusions")
@@ -866,9 +997,11 @@ async def act_manual_tab(d, item):
 async def act_manual_table(d, item):
     panel = d.page.locator("#pane-manual-conclusions")
     rows = panel.locator(".el-table__row")
-    if await rows.count():
-        await d.move_to(rows.first, settle=0.8)
-        await d.move_to(rows.first.locator("td").nth(2), settle=0.6)
+    n = await rows.count()
+    if n:
+        for i in range(min(3, n)):
+            await d.move_to(rows.nth(i), settle=0.6)
+        await d.move_to(rows.first.locator("td").nth(3), settle=0.5)
     else:
         await d.move_to(panel.get_by_text("暂无人工结论"), settle=0.8)
 
@@ -912,7 +1045,7 @@ async def act_report_preview(d, item):
 
 async def act_report_mgmt_hover(d, item):
     row = d.page.locator(".el-table__row").first
-    for name in ("预览", "导出 Word", "确认", "删除"):
+    for name in ("预览", "导出 Word", "导出 PDF", "确认", "删除"):
         loc = row.get_by_role("button", name=name, exact=True)
         if await loc.count():
             await d.move_to(loc, settle=0.45)
@@ -928,7 +1061,8 @@ async def act_report_mgmt_preview(d, item):
 
 async def act_report_done(d, item):
     await d.move_to(d.page.get_by_text("预审报告管理"), settle=0.7)
-    await d.move_to(d.page.get_by_role("button", name="导出 Word").first, settle=0.7)
+    await d.move_to(d.page.get_by_role("button", name="导出 Word").first, settle=0.6)
+    await d.move_to(d.page.get_by_role("button", name="导出 PDF").first, settle=0.7)
     await d.move_to(d.page.get_by_role("button", name="刷新").first, settle=0.5)
 
 
@@ -1021,6 +1155,11 @@ ACTIONS = {
     "dash_bar_drill": act_dash_bar_drill,
     "dash_recent": act_dash_recent,
     "project_list": act_project_list,
+    "project_create_dialog": act_project_create_dialog,
+    "project_create_save": act_project_create_save,
+    "project_upload_files": act_project_upload_files,
+    "project_imported_view": act_project_imported_view,
+    "project_return": act_project_return,
     "project_enter": act_project_enter,
     "project_header": act_project_header,
     "project_buttons": act_project_buttons,
@@ -1032,12 +1171,14 @@ ACTIONS = {
     "issue_detail": act_issue_detail,
     "issue_detail_lower": act_issue_detail_lower,
     "issue_actions_hover": act_issue_actions_hover,
+    "issue_figure": act_issue_figure,
     "locate_boq": act_locate_boq,
     "boq_highlight": act_boq_highlight,
     "boq_detail": act_boq_detail,
     "drawing_open": act_drawing_open,
     "drawing_pages": act_drawing_pages,
     "drawing_search": act_drawing_search,
+    "drawing_result_hover": act_drawing_result_hover,
     "drawing_result": act_drawing_result,
     "drawing_copy": act_drawing_copy,
     "boq_formula": act_boq_formula,
@@ -1045,6 +1186,7 @@ ACTIONS = {
     "cable_duplicate": act_cable_duplicate,
     "cable_duplicate_detail": act_cable_duplicate_detail,
     "cable_actions": act_cable_actions,
+    "cable_sync_hover": act_cable_sync_hover,
     "manual_tab": act_manual_tab,
     "manual_table": act_manual_table,
     "manual_hover": act_manual_hover,
@@ -1192,6 +1334,10 @@ def main():
     for d in (WORK, FRAMES.parent):
         if not d.exists():
             d.mkdir(parents=True)
+    # 新建项目演示用文件：沿用演示库里的小样，换成可读文件名便于画面里展示
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(SAMPLE_BOQ, ASSETS / "工程量清单样例.xlsx")
+    shutil.copyfile(SAMPLE_DWG, ASSETS / "竣工图纸样例.dwg")
 
     clips = []
     timeline = []
