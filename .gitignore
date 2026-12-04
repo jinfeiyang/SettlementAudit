@@ -16,11 +16,6 @@ __pycache__/
 *.pyc
 .venv/
 
-# 日报/周报生成产物与钉钉多维表拉取缓存（本地生成，不入库）
-scripts/weekly_report.md
-scripts/weekly_report.txt
-scripts/.aitable_records.json
-
 # 浏览器自动化工具的页面快照（本地调试产物）
 .playwright-cli/
 
