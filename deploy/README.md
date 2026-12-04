@@ -43,13 +43,22 @@
 
 ```bash
 # 一键完成：前端构建 → 后端打包 → 三镜像构建 → 推送
-REGISTRY_PROJECT=<项目命名空间> TAG=v0.1.0 ./deploy/build.sh
+# 命名空间 taizhou 是平台已确认的镜像项目（平台现有 130.36.8.236:8443/taizhou/backend:WEB）
+REGISTRY_PROJECT=taizhou TAG=v0.1.0 ./deploy/build.sh
 
 # AI 依赖走内网源时
-REGISTRY_PROJECT=<项目命名空间> TAG=v0.1.0 PIP_INDEX_URL=http://<内网pypi>/simple ./deploy/build.sh
+REGISTRY_PROJECT=taizhou TAG=v0.1.0 PIP_INDEX_URL=http://<内网pypi>/simple ./deploy/build.sh
+
+# 内网 yum 源或仓库认证未就绪时，先只本地构建（不推送，不需要 REGISTRY_PROJECT）
+PUSH=false YUM_BASE=https://mirrors.huaweicloud.com/almalinux/8 \
+  PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ ./deploy/build.sh
 ```
 
 产物：
+
+> `YUM_BASE` 是给三个 Dockerfile 的可选构建参数：留空时按交付要求用内网临时源（`zcgf-nginx.zcgf-test.com/myuos`）；
+> 指定 el8 兼容公共镜像站时改从该站装 nginx/JDK17/Python，仅用于内网源故障期间出临时镜像，**交付镜像仍须用内网源重建**。
+> 基础镜像 glibc 为 2.28，与 AlmaLinux 8 / RHEL 8 的二进制兼容。
 
 | 镜像 | 基础 | 端口 | 内容 |
 | --- | --- | --- | --- |

@@ -4,7 +4,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: preaudit-config
-  namespace: zjbase-bmo        # 按平台实际命名空间修改（示例取自容器云截图）
+  namespace: zcgf-solutions-taizhou   # 平台实际命名空间（项目“台州分公司-1”）
 data:
   SPRING_PROFILES_ACTIVE: "prod"
   STORAGE_ROOT: "/data/uploads"
@@ -19,11 +19,12 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: preaudit-secret
-  namespace: zjbase-bmo
+  namespace: zcgf-solutions-taizhou
 type: Opaque
 stringData:
   # 省公司统一提供的 MySQL 实例（需打网确认可达；不自建容器内库）
-  DB_URL: "jdbc:mysql://<mysql-host>:3306/cost_preaudit?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
+  # 实例地址 132.151.50.52:13306，库名 cost_preaudit（由 db/schema.sql 创建）
+  DB_URL: "jdbc:mysql://132.151.50.52:13306/cost_preaudit?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
   DB_USERNAME: "<db-user>"
   DB_PASSWORD: "<db-password>"
   # 令牌签名密钥：上线前替换为 32 位以上随机串，勿提交到代码库

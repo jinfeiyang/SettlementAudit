@@ -3,7 +3,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: preaudit-backend
-  namespace: zjbase-bmo
+  namespace: zcgf-solutions-taizhou
   labels:
     app: preaudit-backend
 spec:
@@ -24,7 +24,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: backend
-          image: 130.36.8.236:8443/<项目>/preaudit-backend:v0.1.0
+          image: 130.36.8.236:8443/taizhou/preaudit-backend:v0.1.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -69,7 +69,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: preaudit-backend
-  namespace: zjbase-bmo
+  namespace: zcgf-solutions-taizhou
 spec:
   type: ClusterIP               # 不对外暴露
   selector:

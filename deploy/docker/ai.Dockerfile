@@ -7,9 +7,20 @@ FROM 130.36.8.236:8443/library/uos-server-20-1070u1a:latest
 # 内网 PyPI 代理；无代理时把 wheel 包放入 ai-service/wheels/ 走离线安装
 ARG PIP_INDEX_URL=""
 
-RUN printf '[myuos-BaseOS]\nname=UOS Server BaseOS\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/BaseOS\nenabled=1\ngpgcheck=0\n\n[myuos-AppStream]\nname=UOS Server AppStream\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/AppStream\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/myuos.repo \
- && (grep -q 'zcgf-test.com' /etc/hosts || echo "130.36.8.237 zcgf-test.com" >> /etc/hosts) \
- && yum -y install python3 python3-pip gcc gcc-c++ libffi-devel fontconfig tzdata \
+# YUM_BASE：可选，指向 el8 兼容公共镜像站；仅内网源不可用时用于临时构建，留空走内网源
+ARG YUM_BASE=""
+RUN if [ -n "$YUM_BASE" ]; then \
+      rm -f /etc/yum.repos.d/UnionTechOS.repo /etc/yum.repos.d/myuos.repo \
+      && printf '[public-BaseOS]\nname=el8 BaseOS\nbaseurl=%s/BaseOS/x86_64/os/\nenabled=1\ngpgcheck=0\n\n[public-AppStream]\nname=el8 AppStream\nbaseurl=%s/AppStream/x86_64/os/\nenabled=1\ngpgcheck=0\n' "$YUM_BASE" "$YUM_BASE" > /etc/yum.repos.d/public.repo \
+      && yum -y install python3.11 python3.11-pip gcc gcc-c++ libffi-devel fontconfig tzdata \
+      && ln -sf /usr/bin/python3.11 /usr/bin/python3 \
+      && ln -sf /usr/bin/pip3.11 /usr/bin/pip3 ; \
+    else \
+      printf '[myuos-BaseOS]\nname=UOS Server BaseOS\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/BaseOS\nenabled=1\ngpgcheck=0\n\n[myuos-AppStream]\nname=UOS Server AppStream\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/AppStream\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/myuos.repo \
+      && (grep -q 'zcgf-test.com' /etc/hosts || echo "130.36.8.237 zcgf-test.com" >> /etc/hosts) \
+      && yum -y install python3 python3-pip gcc gcc-c++ libffi-devel fontconfig tzdata ; \
+    fi \
+ && rm -f /etc/yum.repos.d/public.repo \
  && yum clean all && rm -rf /var/cache/yum
 
 ENV TZ=Asia/Shanghai LANG=C.UTF-8 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1

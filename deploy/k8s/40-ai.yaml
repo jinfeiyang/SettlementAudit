@@ -3,7 +3,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: preaudit-ai
-  namespace: zjbase-bmo
+  namespace: zcgf-solutions-taizhou
   labels:
     app: preaudit-ai
 spec:
@@ -18,7 +18,7 @@ spec:
     spec:
       containers:
         - name: ai
-          image: 130.36.8.236:8443/<项目>/preaudit-ai:v0.1.0
+          image: 130.36.8.236:8443/taizhou/preaudit-ai:v0.1.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -72,7 +72,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: preaudit-ai
-  namespace: zjbase-bmo
+  namespace: zcgf-solutions-taizhou
 spec:
   type: ClusterIP
   selector:

@@ -6,7 +6,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: preaudit-files
-  namespace: zjbase-bmo
+  namespace: zcgf-solutions-taizhou
 spec:
   accessModes:
     - ReadWriteMany          # 多写：后端 + AI 服务可能同时读取原件
@@ -19,7 +19,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: preaudit-ai-cache
-  namespace: zjbase-bmo
+  namespace: zcgf-solutions-taizhou
 spec:
   accessModes:
     - ReadWriteMany

@@ -7,9 +7,18 @@ FROM 130.36.8.236:8443/library/uos-server-20-1070u1a:latest
 
 # 基础镜像精简：配临时 yum 源（临时域名无内网解析，需 hosts 映射）
 # 若构建机无法写入 /etc/hosts，改用：docker build --add-host zcgf-nginx.zcgf-test.com:130.36.8.237 -
-RUN printf '[myuos-BaseOS]\nname=UOS Server BaseOS\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/BaseOS\nenabled=1\ngpgcheck=0\n\n[myuos-AppStream]\nname=UOS Server AppStream\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/AppStream\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/myuos.repo \
- && (grep -q 'zcgf-test.com' /etc/hosts || echo "130.36.8.237 zcgf-test.com" >> /etc/hosts) \
+# YUM_BASE：可选，指向 el8 兼容公共镜像站（如 https://mirrors.huaweicloud.com/almalinux/8）。
+# 仅在内网源不可用时用于临时构建；留空则按交付要求走内网源。
+ARG YUM_BASE=""
+RUN if [ -n "$YUM_BASE" ]; then \
+      rm -f /etc/yum.repos.d/UnionTechOS.repo /etc/yum.repos.d/myuos.repo \
+      && printf '[public-BaseOS]\nname=el8 BaseOS\nbaseurl=%s/BaseOS/x86_64/os/\nenabled=1\ngpgcheck=0\n\n[public-AppStream]\nname=el8 AppStream\nbaseurl=%s/AppStream/x86_64/os/\nenabled=1\ngpgcheck=0\n' "$YUM_BASE" "$YUM_BASE" > /etc/yum.repos.d/public.repo ; \
+    else \
+      printf '[myuos-BaseOS]\nname=UOS Server BaseOS\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/BaseOS\nenabled=1\ngpgcheck=0\n\n[myuos-AppStream]\nname=UOS Server AppStream\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/AppStream\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/myuos.repo \
+      && (grep -q 'zcgf-test.com' /etc/hosts || echo "130.36.8.237 zcgf-test.com" >> /etc/hosts) ; \
+    fi \
  && yum -y install nginx \
+ && rm -f /etc/yum.repos.d/public.repo \
  && yum clean all && rm -rf /var/cache/yum
 
 # 若 UOS 源内无 nginx 包：改为 COPY 预编译 nginx（tar 包解压到 /usr/local/nginx），

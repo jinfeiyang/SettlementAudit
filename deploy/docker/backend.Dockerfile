@@ -4,9 +4,17 @@
 #   docker build -f deploy/docker/backend.Dockerfile -t <registry>/<项目>/preaudit-backend:v0.1.0 .
 FROM 130.36.8.236:8443/library/uos-server-20-1070u1a:latest
 
-RUN printf '[myuos-BaseOS]\nname=UOS Server BaseOS\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/BaseOS\nenabled=1\ngpgcheck=0\n\n[myuos-AppStream]\nname=UOS Server AppStream\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/AppStream\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/myuos.repo \
- && (grep -q 'zcgf-test.com' /etc/hosts || echo "130.36.8.237 zcgf-test.com" >> /etc/hosts) \
+# YUM_BASE：可选，指向 el8 兼容公共镜像站；仅内网源不可用时用于临时构建，留空走内网源
+ARG YUM_BASE=""
+RUN if [ -n "$YUM_BASE" ]; then \
+      rm -f /etc/yum.repos.d/UnionTechOS.repo /etc/yum.repos.d/myuos.repo \
+      && printf '[public-BaseOS]\nname=el8 BaseOS\nbaseurl=%s/BaseOS/x86_64/os/\nenabled=1\ngpgcheck=0\n\n[public-AppStream]\nname=el8 AppStream\nbaseurl=%s/AppStream/x86_64/os/\nenabled=1\ngpgcheck=0\n' "$YUM_BASE" "$YUM_BASE" > /etc/yum.repos.d/public.repo ; \
+    else \
+      printf '[myuos-BaseOS]\nname=UOS Server BaseOS\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/BaseOS\nenabled=1\ngpgcheck=0\n\n[myuos-AppStream]\nname=UOS Server AppStream\nbaseurl=http://zcgf-nginx.zcgf-test.com/myuos/AppStream\nenabled=1\ngpgcheck=0\n' > /etc/yum.repos.d/myuos.repo \
+      && (grep -q 'zcgf-test.com' /etc/hosts || echo "130.36.8.237 zcgf-test.com" >> /etc/hosts) ; \
+    fi \
  && yum -y install java-17-openjdk-headless fontconfig tzdata \
+ && rm -f /etc/yum.repos.d/public.repo \
  && yum clean all && rm -rf /var/cache/yum
 
 # 若基础源无 java-17-openjdk：注释上一段，改为自带 JDK（解压到 /opt/jdk17）
